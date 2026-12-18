@@ -30,6 +30,8 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid 
 .u{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px 12px;padding:12px 0;border-top:1px solid var(--line);align-items:center}
 .u:first-child{border-top:0}.u b{color:var(--ink)}.u small{color:var(--mut);display:block}
 .u .acts{display:flex;gap:6px;flex-wrap:wrap;justify-content:end}
+.u .acts select{width:auto;min-width:120px}
+@media(max-width:600px){.u{grid-template-columns:minmax(0,1fr)}.u .acts{justify-content:start}}
 .tag{display:inline-block;font-size:12px;border-radius:999px;padding:1px 9px;background:var(--soft);margin-inline-start:6px}
 .tag.off{background:#d44c5922;color:var(--r)}
 .msg{min-height:1.5em;margin:10px 0 0;font-size:14px}.msg.bad{color:var(--r)}.msg.good{color:var(--ok)}
