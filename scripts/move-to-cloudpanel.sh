@@ -6,7 +6,9 @@
 set -euo pipefail
 DOMAIN="${DOMAIN:-inventory.orchem.test}"
 SITE_USER="${SITE_USER:-orcheminventory}"
-PORT=3000
+OLD_PORT=3000
+NGX="${NGX:-/etc/nginx/sites-enabled/inventory-8444.conf}"
+ngx_ok() { if [ -n "${TEST_MODE:-}" ]; then return 0; fi; nginx -t >/dev/null 2>&1 && systemctl reload nginx; }
 OLD_USER=inventory; OLD_APP=/opt/inventory/app; OLD_ENV=/opt/inventory/.env; NODE_DIR=/opt/node22; BRANCH=main
 say()  { printf '\n\033[1;35m== %s\033[0m\n' "$*"; }
 fail() { printf '\n\033[1;31mError: %s\033[0m\n' "$*" >&2; exit 1; }
@@ -18,12 +20,26 @@ if [ "${APP_USER:-inventory}" = "$SITE_USER" ]; then echo "The app is already in
 command -v clpctl >/dev/null 2>&1 || [ -n "${TEST_MODE:-}" ] || fail "CloudPanel (clpctl) was not found on this server."
 NEW_HOME="/home/$SITE_USER"; NEW_APP="$NEW_HOME/htdocs/$DOMAIN"; NEW_ENV="$NEW_HOME/.env"
 
+OLD_PORT="$(grep -E '^PORT=' "$OLD_ENV" | head -1 | cut -d= -f2)"; OLD_PORT="${OLD_PORT:-3000}"
+port_busy() { ss -ltnH "( sport = :$1 )" 2>/dev/null | grep -q .; }
+
 say "1/5 CloudPanel site $DOMAIN"
-if ! id "$SITE_USER" >/dev/null 2>&1; then
-  clpctl site:add:nodejs --domainName="$DOMAIN" --nodejsVersion=22 --appPort="$PORT" \
-    --siteUser="$SITE_USER" --siteUserPassword="$(gen 20)Aa1!" || fail "CloudPanel did not create the site. Nothing changed."
+PORT=""
+if id "$SITE_USER" >/dev/null 2>&1; then
+  PORT="$(cat "/home/$SITE_USER/.inventory-port" 2>/dev/null || true)"
+else
+  # Port 3000 belongs to the running app (and CloudPanel may have it for another site): use a free one.
+  for p in 3100 3101 3102 3103 3104 3105 3106 3107 3108 3109; do
+    port_busy "$p" && continue
+    if clpctl site:add:nodejs --domainName="$DOMAIN" --nodejsVersion=22 --appPort="$p" \
+         --siteUser="$SITE_USER" --siteUserPassword="$(gen 20)Aa1!"; then PORT="$p"; break; fi
+    id "$SITE_USER" >/dev/null 2>&1 && break
+  done
 fi
-id "$SITE_USER" >/dev/null 2>&1 || fail "Site user $SITE_USER was not created. Nothing changed."
+id "$SITE_USER" >/dev/null 2>&1 || fail "CloudPanel did not create the site. Nothing changed."
+[ -n "$PORT" ] || fail "Could not find a free port for the site. Nothing changed."
+echo "$PORT" > "/home/$SITE_USER/.inventory-port"
+echo "The app will listen inside the server on port $PORT."
 mkdir -p "$NEW_APP"
 
 say "2/5 Copying the app into the site"
@@ -33,6 +49,7 @@ if [ -n "$(ls -A "$NEW_APP" 2>/dev/null)" ] && [ ! -d "$NEW_APP/.git" ]; then
 fi
 cp -a "$OLD_APP/." "$NEW_APP/"
 install -m 600 "$OLD_ENV" "$NEW_ENV"
+if grep -q '^PORT=' "$NEW_ENV"; then sed -i "s#^PORT=.*#PORT=$PORT#" "$NEW_ENV"; else echo "PORT=$PORT" >> "$NEW_ENV"; fi
 chown -R "$SITE_USER:$SITE_USER" "$NEW_APP" "$NEW_ENV"
 runuser -u "$SITE_USER" -- git -C "$NEW_APP" status --short >/dev/null || fail "Git does not work in the new folder. Nothing changed."
 
@@ -50,8 +67,15 @@ else
   runuser -u "$SITE_USER" -- bash -c "cd '$NEW_APP' && nohup '$NODE_DIR/bin/node' --env-file='$NEW_ENV' server.js > '$NEW_HOME/app.log' 2>&1 < /dev/null &"
 fi
 ok=""; for i in $(seq 1 30); do curl -fsS "http://127.0.0.1:$PORT/healthz" >/dev/null 2>&1 && { ok=1; break; }; sleep 1; done
+# Point the https://IP:8444 address at the new port.
+if [ -n "$ok" ] && [ -f "$NGX" ]; then
+  cp "$NGX" /root/inventory-8444.conf.before-move
+  sed -i "s#127.0.0.1:$OLD_PORT#127.0.0.1:$PORT#" "$NGX"
+  if ngx_ok; then echo "The 8444 address now goes to port $PORT."
+  else cp /root/inventory-8444.conf.before-move "$NGX"; ngx_ok || true; ok=""; fi
+fi
 if [ -z "$ok" ]; then
-  echo "The app did not start from the new folder. Going back to the old one."
+  echo "Something did not work in the new folder. Going back to the old one."
   write_conf "$OLD_USER" "$OLD_APP" "$OLD_ENV"
   if [ -z "${TEST_MODE:-}" ]; then cp /root/inventory.service.before-move "$UNIT"; systemctl daemon-reload; systemctl restart inventory; fi
   fail "Move cancelled. The app runs as before. See: journalctl -u inventory -n 50 --no-pager"

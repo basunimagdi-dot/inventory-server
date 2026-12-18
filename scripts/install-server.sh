@@ -53,6 +53,7 @@ echo "Version $(as_app git -C "$APP" log -1 --format='%h %cd' --date=short)"
 say "4/8 Database"
 getv() { [ -f "$ENVF" ] && grep -E "^$1=" "$ENVF" | head -1 | cut -d= -f2- || true; }
 DB_URL="$(getv DATABASE_URL)"
+P0="$(getv PORT)"; [ -n "$P0" ] && PORT="$P0"
 if [ -z "$DB_URL" ]; then
   P="$(gen 32)"
   if su postgres -c "psql -qtAc \"SELECT 1 FROM pg_roles WHERE rolname='inventory'\"" | grep -q 1; then
