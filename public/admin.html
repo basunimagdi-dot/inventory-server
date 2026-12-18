@@ -1,0 +1,153 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#714B67">
+<title>المستخدمين والنسخ الاحتياطي · إدارة المخازن</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+Arabic:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--font:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Helvetica Neue",Ubuntu,"Noto Sans",Arial,"Noto Sans Arabic",sans-serif;
+ --p:#714B67;--a:light-dark(#017E84,#3fb7bd);--bg:light-dark(#F5F3F6,#1b1d26);--card:light-dark(#fff,#262a36);--ink:light-dark(#111827,#e9ecf1);--txt:light-dark(#374151,#c9ced8);
+ --mut:light-dark(#6b7280,#9aa1ad);--line:light-dark(#E7E9ED,#353a48);--line2:light-dark(#D8DADD,#424859);--soft:light-dark(#F3F4F6,#2e3341);--r:#d44c59;--ok:#1f8f4e;
+ --sh:0 1px 2px #0000000d,0 6px 20px #3b21340f}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--txt);font:15px/1.5 var(--font)}
+header{background:var(--p);color:#fff;padding:0 max(2vw,14px);min-height:52px;display:flex;align-items:center;gap:12px;padding-top:env(safe-area-inset-top,0px)}
+header a{color:#fff;text-decoration:none;font-weight:600;display:flex;align-items:center;gap:8px}
+header h1{font-size:17px;margin:0;font-weight:500;opacity:.9}
+main{max-width:900px;margin:0 auto;padding:18px max(2vw,14px) 40px;display:grid;gap:16px}
+section{background:var(--card);border-radius:16px;box-shadow:var(--sh);padding:16px 18px}
+h2{margin:0 0 12px;font-size:17px;color:var(--ink)}
+p.hint{margin:0 0 12px;color:var(--mut);font-size:13.5px}
+.row{display:flex;flex-wrap:wrap;gap:10px;align-items:end}
+.row label{display:grid;gap:4px;font-size:13px;font-weight:500;flex:1 1 150px}
+input,select{font:inherit;font-size:16px;min-height:44px;padding:0 12px;border:1px solid var(--line2);border-radius:10px;background:var(--card);color:var(--ink);width:100%}
+button{font:inherit;font-weight:600;min-height:44px;padding:0 16px;border:0;border-radius:10px;background:var(--soft);color:var(--ink);cursor:pointer}
+button.p{background:var(--p);color:#fff}button.d{color:var(--r)}
+button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid color-mix(in srgb,var(--a) 45%,transparent);outline-offset:1px}
+.u{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px 12px;padding:12px 0;border-top:1px solid var(--line);align-items:center}
+.u:first-child{border-top:0}.u b{color:var(--ink)}.u small{color:var(--mut);display:block}
+.u .acts{display:flex;gap:6px;flex-wrap:wrap;justify-content:end}
+.tag{display:inline-block;font-size:12px;border-radius:999px;padding:1px 9px;background:var(--soft);margin-inline-start:6px}
+.tag.off{background:#d44c5922;color:var(--r)}
+.msg{min-height:1.5em;margin:10px 0 0;font-size:14px}.msg.bad{color:var(--r)}.msg.good{color:var(--ok)}
+dialog{border:0;border-radius:16px;padding:18px;width:min(420px,94vw);background:var(--card);color:var(--txt);box-shadow:0 16px 48px #0004}
+dialog::backdrop{background:#0006}dialog form{display:grid;gap:12px}dialog .row{justify-content:end}
+</style>
+</head>
+<body>
+<header><a href="/"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 6l6 6-6 6M21 12H4"/></svg>رجوع للبرنامج</a><h1>الإعدادات</h1></header>
+<main>
+  <section id="usersSec" hidden>
+    <h2>المستخدمين</h2>
+    <p class="hint">المدير: كل حاجة. أمين المخزن: مخازن أوركيم بس، يرفع الجرد ويراجعه، والاعتماد للمدير. المتابع: يشوف بس.</p>
+    <div id="users"></div>
+    <h2 style="margin-top:18px">مستخدم جديد</h2>
+    <form id="newU" class="row">
+      <label for="nuName">الاسم<input id="nuName" name="name" placeholder="عصام مراد" required></label>
+      <label for="nuUser">اسم المستخدم (إنجليزي)<input id="nuUser" name="username" dir="ltr" autocapitalize="none" placeholder="esam" required></label>
+      <label for="nuRole">الدور<select id="nuRole" name="role"><option value="keeper">أمين مخزن</option><option value="viewer">متابع</option><option value="admin">مدير</option></select></label>
+      <label for="nuPass">كلمة السر (8 على الأقل)<input id="nuPass" name="password" dir="ltr" type="text" autocomplete="new-password" required minlength="8"></label>
+      <button class="p" type="submit">إضافة</button>
+    </form>
+    <p class="msg" id="uMsg" role="status"></p>
+  </section>
+
+  <section id="password">
+    <h2>تغيير كلمة السر بتاعتي</h2>
+    <form id="pwF" class="row">
+      <label for="pwCur">كلمة السر الحالية<input id="pwCur" name="current" type="password" dir="ltr" autocomplete="current-password" required></label>
+      <label for="pwNew">كلمة السر الجديدة<input id="pwNew" name="next" type="password" dir="ltr" autocomplete="new-password" required minlength="8"></label>
+      <button class="p" type="submit">حفظ</button>
+    </form>
+    <p class="msg" id="pwMsg" role="status"></p>
+  </section>
+
+  <section id="backupSec" hidden>
+    <h2>النسخ الاحتياطي ونقل البيانات</h2>
+    <p class="hint">«تنزيل نسخة» بينزّل كل البيانات في ملف واحد. «استيراد» بيرفع ملف بنفس الشكل، زي ملف البيانات اللي اتصدّر من النسخة القديمة.</p>
+    <div class="row">
+      <button type="button" id="exp">تنزيل نسخة احتياطية</button>
+      <label for="impFile" style="flex:2 1 220px">ملف للاستيراد (.json)<input id="impFile" type="file" accept=".json,application/json"></label>
+      <label for="impMode">طريقة الاستيراد<select id="impMode"><option value="merge">ضيف وحدّث (سيب الباقي)</option><option value="replace">امسح كل البيانات الحالية وحط الملف</option></select></label>
+      <button class="p" type="button" id="imp">استيراد</button>
+    </div>
+    <p class="msg" id="bMsg" role="status"></p>
+  </section>
+</main>
+
+<dialog id="pwDlg"><form method="dialog" id="pwDlgF">
+  <h2 id="pwDlgT">كلمة سر جديدة</h2>
+  <label for="pwDlgIn" style="display:grid;gap:4px;font-size:13px;font-weight:500">كلمة السر (8 على الأقل)<input id="pwDlgIn" dir="ltr" type="text" autocomplete="new-password" minlength="8" required></label>
+  <div class="row"><button type="button" id="pwDlgX">إلغاء</button><button class="p" type="submit">حفظ</button></div>
+</form></dialog>
+
+<script>
+const H = { 'Content-Type': 'application/json', 'X-App': '1' };
+const $ = (s) => document.querySelector(s);
+const ROLES = { admin: 'مدير', keeper: 'أمين مخزن', viewer: 'متابع' };
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+async function api(url, data, method) {
+  const r = await fetch(url, { method: method || (data ? 'POST' : 'GET'), headers: H, body: data ? JSON.stringify(data) : undefined });
+  const body = await r.json().catch(() => ({}));
+  if (r.status === 401) location.href = '/login';
+  if (!r.ok) throw new Error(body.message || 'حصلت مشكلة.');
+  return body;
+}
+function say(el, text, ok) { el.textContent = text; el.className = 'msg ' + (ok ? 'good' : 'bad'); }
+
+let me = null, pwFor = null;
+async function loadUsers() {
+  const { users, me: myId } = await api('/api/users');
+  $('#users').innerHTML = users.map((u) => `<div class="u"><div><b>${esc(u.name || u.username)}</b><span class="tag">${ROLES[u.role]}</span>${u.active ? '' : '<span class="tag off">موقوف</span>'}
+    <small dir="ltr" style="text-align:right">${esc(u.username)}</small></div>
+    <div class="acts">${u.id === myId ? '<small>حسابك</small>' : `
+      <select data-role="${u.id}" aria-label="دور ${esc(u.name || u.username)}">${Object.entries(ROLES).map(([k, v]) => `<option value="${k}" ${k === u.role ? 'selected' : ''}>${v}</option>`).join('')}</select>
+      <button type="button" data-pw="${u.id}" data-n="${esc(u.name || u.username)}">كلمة سر جديدة</button>
+      <button type="button" class="${u.active ? 'd' : ''}" data-act="${u.id}" data-on="${u.active ? 0 : 1}">${u.active ? 'إيقاف' : 'تفعيل'}</button>`}</div></div>`).join('');
+}
+(async () => {
+  me = await api('/api/me');
+  if (me.role === 'admin') { $('#usersSec').hidden = false; $('#backupSec').hidden = false; await loadUsers(); }
+})().catch((e) => say($('#pwMsg'), e.message));
+
+$('#users').addEventListener('change', async (e) => {
+  const s = e.target.closest('[data-role]'); if (!s) return;
+  try { await api('/api/users/' + s.dataset.role, { role: s.value }); say($('#uMsg'), 'اتغيّر الدور.', true); } catch (err) { say($('#uMsg'), err.message); }
+  loadUsers();
+});
+$('#users').addEventListener('click', async (e) => {
+  const a = e.target.closest('[data-act]'), p = e.target.closest('[data-pw]');
+  if (a) { try { await api('/api/users/' + a.dataset.act, { active: a.dataset.on === '1' }); say($('#uMsg'), a.dataset.on === '1' ? 'الحساب اتفعّل.' : 'الحساب اتوقف، واتقفلت جلساته.', true); } catch (err) { say($('#uMsg'), err.message); } loadUsers(); }
+  if (p) { pwFor = p.dataset.pw; $('#pwDlgT').textContent = 'كلمة سر جديدة لـ ' + p.dataset.n; $('#pwDlgIn').value = ''; $('#pwDlg').showModal(); }
+});
+$('#pwDlgX').addEventListener('click', () => $('#pwDlg').close());
+$('#pwDlgF').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  try { await api('/api/users/' + pwFor, { password: $('#pwDlgIn').value }); $('#pwDlg').close(); say($('#uMsg'), 'اتغيّرت كلمة السر. ابعتها للموظف بنفسك.', true); } catch (err) { say($('#uMsg'), err.message); }
+});
+$('#newU').addEventListener('submit', async (e) => {
+  e.preventDefault(); const f = e.target;
+  try { await api('/api/users', { name: f.name.value, username: f.username.value, role: f.role.value, password: f.password.value }); f.reset(); say($('#uMsg'), 'المستخدم اتضاف.', true); loadUsers(); } catch (err) { say($('#uMsg'), err.message); }
+});
+$('#pwF').addEventListener('submit', async (e) => {
+  e.preventDefault(); const f = e.target;
+  try { await api('/api/me/password', { current: f.current.value, next: f.next.value }); f.reset(); say($('#pwMsg'), 'كلمة السر اتغيّرت.', true); } catch (err) { say($('#pwMsg'), err.message); }
+});
+$('#exp').addEventListener('click', () => { location.href = '/api/export'; });
+$('#imp').addEventListener('click', async () => {
+  const file = $('#impFile').files[0], m = $('#bMsg');
+  if (!file) return say(m, 'اختار ملف الأول.');
+  let data; try { data = JSON.parse(await file.text()); } catch { return say(m, 'الملف ده مش JSON صالح.'); }
+  const replace = $('#impMode').value === 'replace';
+  if (replace && !confirm('ده هيمسح كل البيانات الحالية ويحط الملف مكانها. متأكد؟')) return;
+  say(m, 'بيستورد…', true);
+  try { const r = await api('/api/import', { collections: data.collections || data, assets: data.assets || [], replace });
+    const AR = { warehouses: 'مخازن', items: 'أصناف', moves: 'حركات', counts: 'جرود', invoices: 'فواتير بيع', purchases: 'فواتير شراء', parties: 'عملاء وموردين', payments: 'دفعات', pictures: 'صور' };
+    say(m, 'اتستورد: ' + Object.entries(r.counts).map(([k, v]) => (AR[k] || k) + ' ' + v).join('، '), true); } catch (err) { say(m, err.message); }
+});
+</script>
+</body>
+</html>

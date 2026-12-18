@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#714B67">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>تسجيل الدخول · إدارة المخازن</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+Arabic:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--font:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Helvetica Neue",Ubuntu,"Noto Sans",Arial,"Noto Sans Arabic",sans-serif;
+ --p:#714B67;--a:light-dark(#017E84,#3fb7bd);--bg:light-dark(#F5F3F6,#1b1d26);--card:light-dark(#fff,#262a36);--ink:light-dark(#111827,#e9ecf1);--mut:light-dark(#6b7280,#9aa1ad);--line:light-dark(#D8DADD,#424859);--r:#d44c59}
+*{box-sizing:border-box}html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 var(--font);display:grid;place-items:center;padding:20px}
+.box{width:min(400px,100%);background:var(--card);border-radius:22px;box-shadow:0 1px 2px #0000000d,0 12px 40px #3b21341f;overflow:hidden}
+.top{background:linear-gradient(150deg,#714B67 0%,#5b3a53 62%,#2f5f67 130%);color:#fff;padding:26px 24px 22px}
+.top svg{width:34px;height:34px}.top h1{margin:10px 0 2px;font-size:22px}.top p{margin:0;opacity:.8;font-size:13.5px}
+form{padding:22px 24px 24px;display:grid;gap:14px}
+label{display:grid;gap:6px;font-weight:500;font-size:14px}
+input{font:inherit;font-size:16px;min-height:48px;padding:0 14px;border:1px solid var(--line);border-radius:10px;background:var(--card);color:var(--ink)}
+input:focus{outline:0;border-color:var(--a);box-shadow:0 0 0 3px color-mix(in srgb,var(--a) 22%,transparent)}
+button{font:inherit;font-weight:600;min-height:48px;border:0;border-radius:10px;background:var(--p);color:#fff;cursor:pointer}
+button:disabled{opacity:.6}button:focus-visible{outline:3px solid color-mix(in srgb,var(--a) 50%,transparent);outline-offset:2px}
+.err{color:var(--r);min-height:1.5em;margin:0;font-size:14px}
+</style>
+</head>
+<body>
+<main class="box">
+  <div class="top">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 8l-9-5-9 5v8l9 5 9-5z"/><path d="M3 8l9 5 9-5M12 13v8"/></svg>
+    <h1>إدارة المخازن</h1>
+    <p>مصنع أوركيم · جولدن ويف</p>
+  </div>
+  <form id="f">
+    <label for="u">اسم المستخدم<input id="u" name="username" autocomplete="username" autocapitalize="none" spellcheck="false" required dir="ltr"></label>
+    <label for="pw">كلمة السر<input id="pw" name="password" type="password" autocomplete="current-password" required dir="ltr"></label>
+    <p class="err" id="err" role="alert"></p>
+    <button id="go" type="submit">دخول</button>
+  </form>
+</main>
+<script>
+document.getElementById('f').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const b = document.getElementById('go'), err = document.getElementById('err');
+  b.disabled = true; err.textContent = '';
+  try {
+    const r = await fetch('/api/login', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-App': '1' },
+      body: JSON.stringify({ username: e.target.username.value, password: e.target.password.value }) });
+    const body = await r.json().catch(() => ({}));
+    if (r.ok) { location.href = '/'; return; }
+    err.textContent = body.message || 'تعذّر الدخول، جرّب تاني.';
+  } catch { err.textContent = 'مفيش اتصال بالسيرفر.'; }
+  b.disabled = false;
+});
+</script>
+</body>
+</html>
