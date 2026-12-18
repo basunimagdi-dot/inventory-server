@@ -2,3 +2,4 @@ node_modules/
 .env
 data-export/
 *.log
+inventory-server-code.zip
