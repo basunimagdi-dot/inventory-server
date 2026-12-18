@@ -7,7 +7,7 @@ KEY="${1:?Usage: import-data.sh <password>}"
 APP_USER=inventory; APP=/opt/inventory/app; ENVF=/opt/inventory/.env; NODE_DIR=/opt/node22
 [ -f /etc/inventory.conf ] && . /etc/inventory.conf
 NODE="$NODE_DIR/bin/node"
-F="$(ls -1 "$APP"/deploy/*.json.gz.enc 2>/dev/null | tail -1)"
+F="$(ls -1 "$APP"/deploy/*.json.gz.enc 2>/dev/null | tail -1 || true)"
 [ -n "$F" ] || { echo "No data file found. Wait a minute and try again."; exit 1; }
 TMP="$(dirname "$ENVF")/import.json"
 umask 077

@@ -46,6 +46,8 @@ curl -fsSL https://raw.githubusercontent.com/basunimagdi-dot/inventory-server/ma
 
 **بعد التركيب:** ادخل بحساب `admin`، ومن أيقونة الحساب ← **المستخدمين والنسخ الاحتياطي** استورد ملف البيانات، وغيّر كلمات السر لو حبيت، وضيف أي موظف تاني.
 
+**نقل البرنامج جوه CloudPanel:** `bash /opt/inventory/app/scripts/move-to-cloudpanel.sh` بيعمل موقع NODEJS اسمه `inventory.orchem.test` (مستخدمه `orcheminventory`) وينقل البرنامج لـ `/home/orcheminventory/htdocs/inventory.orchem.test`، والإعدادات لـ `/home/orcheminventory/.env`. مكان البرنامج والإعدادات بيتسجل في `/etc/inventory.conf`، وكل الأوامر بتقراه. العنوان والبيانات والحسابات مش بيتغيّروا.
+
 **أوامر مفيدة على السيرفر:**
 
 | الأمر | بيعمل إيه |
@@ -53,7 +55,7 @@ curl -fsSL https://raw.githubusercontent.com/basunimagdi-dot/inventory-server/ma
 | `journalctl -u inventory -n 50 --no-pager` | آخر رسائل البرنامج (لو فيه مشكلة) |
 | `journalctl -u inventory-update -n 20 --no-pager` | آخر التحديثات اللي اتسحبت من GitHub |
 | `systemctl restart inventory` | إعادة تشغيل البرنامج |
-| `cd /opt/inventory/app && runuser -u inventory -- /opt/node22/bin/node --env-file=/opt/inventory/.env scripts/create-user.js admin "المدير" admin NEW-PASSWORD` | إرجاع كلمة سر المدير لو اتنسيت |
+| `. /etc/inventory.conf; cd $APP && runuser -u $APP_USER -- /opt/node22/bin/node --env-file=$ENVF scripts/create-user.js admin "المدير" admin NEW-PASSWORD` | إرجاع كلمة سر المدير لو اتنسيت |
 
 **تشغيل قراية صور الجرد:** `bash /opt/inventory/app/scripts/set-api-key.sh` بيطلب مفتاح Anthropic (مخفي وانت بتكتبه)، ويتأكد منه، ويحفظه. ولإيقافها: نفس الأمر ومعاه `--remove`.
 
