@@ -7,12 +7,14 @@ set -euo pipefail
 
 REPO_URL="${REPO_URL:-https://github.com/basunimagdi-dot/inventory-server.git}"
 BRANCH="${BRANCH:-main}"
-BASE=/opt/inventory; APP=$BASE/app; ENVF=$BASE/.env; WEBF=$BASE/web.conf
+APP_USER=inventory; BASE=/opt/inventory; APP=$BASE/app; ENVF=$BASE/.env
 NODE_DIR=/opt/node22; PORT=3000
+# After the app moves into CloudPanel, this file holds its user and folders.
+[ -f /etc/inventory.conf ] && . /etc/inventory.conf
 say()  { printf '\n\033[1;35m== %s\033[0m\n' "$*"; }
 fail() { printf '\n\033[1;31mError: %s\033[0m\n' "$*" >&2; exit 1; }
 gen()  { tr -dc 'abcdefghjkmnpqrstuvwxyz23456789' </dev/urandom | head -c "${1:-10}" || true; }
-as_app() { runuser -u inventory -- "$@"; }
+as_app() { runuser -u "$APP_USER" -- "$@"; }
 [ "$(id -u)" = 0 ] || fail "Run this as root (the Droplet Console opens as root)."
 command -v apt-get >/dev/null || fail "This installer needs Ubuntu or Debian."
 export DEBIAN_FRONTEND=noninteractive
@@ -36,8 +38,11 @@ fi
 NODE="$NODE_DIR/bin/node"; echo "Node $("$NODE" -v)"
 
 say "3/8 App code from GitHub"
-id inventory >/dev/null 2>&1 || useradd --system --home-dir "$BASE" --create-home --shell /usr/sbin/nologin inventory
-mkdir -p "$BASE" && chown inventory:inventory "$BASE" && chmod 750 "$BASE"
+if [ "$APP_USER" = inventory ]; then
+  id inventory >/dev/null 2>&1 || useradd --system --home-dir "$BASE" --create-home --shell /usr/sbin/nologin inventory
+  mkdir -p "$BASE" && chown inventory:inventory "$BASE" && chmod 750 "$BASE"
+fi
+id "$APP_USER" >/dev/null 2>&1 || fail "User $APP_USER does not exist."
 if [ -d "$APP/.git" ]; then
   as_app git -C "$APP" fetch -q origin "$BRANCH" && as_app git -C "$APP" reset -q --hard "origin/$BRANCH"
 else
@@ -88,26 +93,28 @@ PUBLIC_URL=$URL
 DATABASE_URL=$DB_URL
 ANTHROPIC_API_KEY=$(getv ANTHROPIC_API_KEY)
 ENV
-chown inventory:inventory "$ENVF"; chmod 600 "$ENVF"
+chown "$APP_USER:$APP_USER" "$ENVF"; chmod 600 "$ENVF"
 
 say "6/8 App packages"
 as_app bash -c "cd '$APP' && PATH='$NODE_DIR/bin':\$PATH npm ci --omit=dev --no-audit --no-fund --loglevel=error"
 
 say "7/8 Service and automatic updates from GitHub"
-cat > /usr/local/bin/inventory-update <<UPD
+[ -f /etc/inventory.conf ] || printf 'APP_USER=%s\nAPP=%s\nENVF=%s\nNODE_DIR=%s\nBRANCH=%s\n' "$APP_USER" "$APP" "$ENVF" "$NODE_DIR" "$BRANCH" > /etc/inventory.conf
+cat > /usr/local/bin/inventory-update <<'UPD'
 #!/usr/bin/env bash
 # Pulls the newest version from GitHub and restarts the app when something changed.
 set -euo pipefail
-APP=$APP; NODE_DIR=$NODE_DIR; BRANCH=$BRANCH
-g() { runuser -u inventory -- git -C "\$APP" "\$@"; }
-g fetch -q origin "\$BRANCH"
-OLD=\$(g rev-parse HEAD); NEW=\$(g rev-parse "origin/\$BRANCH")
-[ "\$OLD" = "\$NEW" ] && exit 0
-LOCK=\$(g diff --name-only "\$OLD" "\$NEW" -- package-lock.json)
-g reset -q --hard "\$NEW"
-[ -n "\$LOCK" ] && runuser -u inventory -- bash -c "cd '\$APP' && PATH='\$NODE_DIR/bin':\\\$PATH npm ci --omit=dev --no-audit --no-fund --loglevel=error"
+APP_USER=inventory; APP=/opt/inventory/app; NODE_DIR=/opt/node22; BRANCH=main
+[ -f /etc/inventory.conf ] && . /etc/inventory.conf
+g() { runuser -u "$APP_USER" -- git -C "$APP" "$@"; }
+g fetch -q origin "$BRANCH"
+OLD=$(g rev-parse HEAD); NEW=$(g rev-parse "origin/$BRANCH")
+[ "$OLD" = "$NEW" ] && exit 0
+LOCK=$(g diff --name-only "$OLD" "$NEW" -- package-lock.json)
+g reset -q --hard "$NEW"
+[ -n "$LOCK" ] && runuser -u "$APP_USER" -- bash -c "cd '$APP' && PATH='$NODE_DIR/bin':\$PATH npm ci --omit=dev --no-audit --no-fund --loglevel=error"
 systemctl restart inventory 2>/dev/null || true
-echo "Updated \${OLD:0:7} -> \${NEW:0:7}"
+echo "Updated ${OLD:0:7} -> ${NEW:0:7}"
 UPD
 chmod 755 /usr/local/bin/inventory-update
 if [ -z "${TEST_MODE:-}" ]; then
@@ -118,7 +125,7 @@ After=network.target postgresql.service
 Requires=postgresql.service
 
 [Service]
-User=inventory
+User=$APP_USER
 WorkingDirectory=$APP
 ExecStart=$NODE --env-file=$ENVF server.js
 Restart=always
@@ -149,7 +156,7 @@ UNIT
   systemctl enable inventory >/dev/null
   systemctl restart inventory
 else
-  as_app bash -c "cd '$APP' && nohup '$NODE' --env-file='$ENVF' server.js > '$BASE/app.log' 2>&1 < /dev/null &"
+  as_app bash -c "cd '$APP' && nohup '$NODE' --env-file='$ENVF' server.js > '$(dirname "$ENVF")/app.log' 2>&1 < /dev/null &"
 fi
 ok=""; for i in $(seq 1 30); do curl -fsS "http://127.0.0.1:$PORT/healthz" >/dev/null 2>&1 && { ok=1; break; }; sleep 1; done
 [ -n "$ok" ] || fail "The app did not start. See why with: journalctl -u inventory -n 50 --no-pager"

@@ -4,6 +4,7 @@
 #               bash /opt/inventory/app/scripts/set-api-key.sh --remove (turns the feature off)
 set -euo pipefail
 ENVF=/opt/inventory/.env
+[ -f /etc/inventory.conf ] && . /etc/inventory.conf
 [ "$(id -u)" = 0 ] || { echo "Run this as root."; exit 1; }
 [ -f "$ENVF" ] || { echo "Settings file $ENVF not found. Is the app installed?"; exit 1; }
 save() {
