@@ -210,6 +210,11 @@
     .pvl{display:grid;gap:6px}.pvl button{display:flex;justify-content:space-between;align-items:center;gap:8px;text-align:start;padding:10px 12px;border-radius:10px;border:1px solid var(--line,#e5e7eb);background:var(--card,#fff);color:var(--ink,#111);font:inherit;cursor:pointer}
     .pvl button:hover{background:var(--soft,#f3f4f6)}.pvl small{color:var(--mut,#666)}.pverr{color:#d44c59!important}.pvx{display:flex;justify-content:end}
     .pvx button{padding:8px 16px;border-radius:10px;border:0;background:var(--soft,#f3f4f6);font:inherit;cursor:pointer}
+    .pvbtn{display:inline-flex;align-items:center;gap:6px;width:auto!important;padding:0 10px!important}
+    .pvbtn span{font-size:13.5px;font-weight:600}
+    @media(max-width:600px){.pvbtn span{display:none}.pvbtn{padding:0!important;width:36px!important;min-width:36px!important;justify-content:center}
+      .nbin>*{flex-shrink:0}.nbin:has(#pvBtn) .brand span{display:none}
+      .nbin .rf{margin-inline-end:4px;min-width:36px;padding:0}.nbin .orgs button{padding:4px 8px}}
     .acctm b{color:var(--ink,#111)}.acctm small{color:var(--mut,#666);margin-bottom:4px}
     .acctm a,.acctm button{display:block;text-align:start;padding:9px 10px;border-radius:8px;color:var(--ink,#111);text-decoration:none;background:var(--soft,#f3f4f6);border:0;font:inherit;cursor:pointer}
     .role-keeper #ceApply,.role-keeper [data-apply],.role-keeper #addItem,.role-keeper [data-qa=newItem],.role-keeper #cardFix,.role-keeper #toCosts,
@@ -219,7 +224,17 @@
   css.textContent += '.nocost #toCosts,.nocost [data-qa=costs],.nocost #nav a[href="#costs"],.nocost #moreGrid a[href="#costs"],.nocost label.fl:has(input[name=cost]),.nocost #costKg{display:none!important}';
   css.textContent += ['orki', 'gw'].filter((o) => !ORGS.includes(o)).map((o) => '.orgs [data-org=' + o + ']{display:none!important}').join('');
   document.head.appendChild(css);
-  const boot = () => { accountMenu(); previewBanner(); };
+  // A preview button in the top bar, for the general manager.
+  function previewButton() {
+    if (ME.realRole !== 'admin' || ME.previewing || document.getElementById('pvBtn')) return;
+    const ref = document.getElementById('refresh'); if (!ref) return;
+    const b = document.createElement('button');
+    b.type = 'button'; b.id = 'pvBtn'; b.className = 'rf pvbtn'; b.title = 'شوف البرنامج زي موظف'; b.setAttribute('aria-label', 'شوف البرنامج زي موظف');
+    b.innerHTML = '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg><span>معاينة</span>';
+    b.addEventListener('click', openPreviewPicker);
+    ref.after(b);
+  }
+  const boot = () => { accountMenu(); previewBanner(); previewButton(); };
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot); else boot();
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
 })();
