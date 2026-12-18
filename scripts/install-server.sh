@@ -65,7 +65,7 @@ fi
 say "5/8 Web address"
 URL="$(getv PUBLIC_URL)"; HOST="$(getv HOST)"
 if [ -z "$URL" ]; then
-  IP="$(curl -fsS --max-time 3 http://169.254.169.254/metadata/v1/interfaces/public/0/ipv4/address 2>/dev/null || curl -fsS --max-time 10 https://api.ipify.org)"
+  IP="${PUBLIC_IP:-}"; [ -n "$IP" ] || IP="$(curl -fsS --max-time 3 http://169.254.169.254/metadata/v1/interfaces/public/0/ipv4/address 2>/dev/null || curl -fsS --max-time 10 https://api.ipify.org)"
   [ -n "$IP" ] || fail "Could not find this server's public IP."
   WEB="$IP.sslip.io"; HOST=0.0.0.0; URL="http://$IP:$PORT"
   if [ -z "${TEST_MODE:-}" ] && command -v clpctl >/dev/null 2>&1; then
