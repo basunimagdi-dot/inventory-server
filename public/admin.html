@@ -143,7 +143,7 @@ async function loadUsers() {
 }
 (async () => {
   me = await api('/api/me');
-  if (me.role === 'admin') { $('#usersSec').hidden = false; $('#backupSec').hidden = false; await loadUsers(); }
+  if (me.realRole === 'admin') { $('#usersSec').hidden = false; $('#backupSec').hidden = false; await loadUsers(); }
 })().catch((e) => say($('#pwMsg'), e.message));
 
 $('#users').addEventListener('click', async (e) => {

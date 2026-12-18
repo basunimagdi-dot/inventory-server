@@ -138,6 +138,46 @@
   const services = { db, downloads, assets, sample };
   window.claude = { use: async (name) => services[name] || null };
 
+  // ---------- preview: the general manager sees the app as someone else ----------
+  async function stopPreview() {
+    await post('/api/preview/stop', {}).catch(() => {});
+    try { const o = sessionStorage.getItem('orgBeforePreview'); if (o) localStorage.setItem('org', o); sessionStorage.removeItem('orgBeforePreview'); } catch (e) {}
+    location.reload();
+  }
+  async function openPreviewPicker() {
+    let users = [];
+    try { const r = await fetch('/api/users', { credentials: 'same-origin' }); if (r.ok) users = (await r.json()).users.filter((u) => u.active && u.role !== 'admin'); } catch (e) {}
+    const names = { wh_manager: 'مدير مخازن', keeper: 'أمين مخزن', viewer: 'متابع' };
+    const dlg = document.createElement('dialog'); dlg.className = 'pvdlg';
+    dlg.innerHTML = '<h3>شوف البرنامج زي...</h3><p>هيتفتح البرنامج عندك بالظبط زي ما الشخص ده شايفه. ومفيش أي حاجة بتتحفظ وانت في المعاينة.</p>' +
+      (users.length ? '<b>مستخدم معيّن</b><div class="pvl">' + users.map((u) => '<button type="button" data-u="' + u.id + '"><span></span><small>' + (names[u.role] || u.role) + '</small></button>').join('') + '</div>' : '') +
+      '<b>دور عام</b><div class="pvl">' + Object.entries(names).map(([k, v]) => '<button type="button" data-r="' + k + '"><span>' + v + '</span><small>' + (k === 'keeper' ? 'كل مخازن أوركيم' : 'أوركيم') + '</small></button>').join('') + '</div>' +
+      '<p class="pverr"></p><div class="pvx"><button type="button" data-x>إلغاء</button></div>';
+    dlg.querySelectorAll('[data-u] span').forEach((sp, i) => { sp.textContent = users[i].name || users[i].username; });
+    document.body.appendChild(dlg); dlg.showModal();
+    dlg.addEventListener('close', () => dlg.remove());
+    dlg.addEventListener('click', async (e) => {
+      const b = e.target.closest('button'); if (!b) return;
+      if (b.hasAttribute('data-x')) return dlg.close();
+      try {
+        try { sessionStorage.setItem('orgBeforePreview', localStorage.getItem('org') || 'orki'); } catch (er) {}
+        await post('/api/preview', b.dataset.u ? { userId: b.dataset.u } : { role: b.dataset.r });
+        location.reload();
+      } catch (er) { dlg.querySelector('.pverr').textContent = er.message; }
+    });
+  }
+  function previewBanner() {
+    if (!ME.previewing || document.getElementById('pvbar')) return;
+    const bar = document.createElement('div'); bar.id = 'pvbar'; bar.setAttribute('role', 'status');
+    bar.innerHTML = '<span>وضع المعاينة: انت شايف البرنامج زي <b></b> (<i></i>). مفيش أي حاجة بتتحفظ.</span><button type="button">رجوع لحسابي</button>';
+    bar.querySelector('b').textContent = ME.previewing.name || '';
+    bar.querySelector('i').textContent = ME.roleName || '';
+    bar.querySelector('button').addEventListener('click', stopPreview);
+    document.body.prepend(bar);
+    const fit = () => document.documentElement.style.setProperty('--pvH', bar.offsetHeight + 'px');
+    fit(); if (window.ResizeObserver) new ResizeObserver(fit).observe(bar);
+  }
+
   // ---------- account menu (name, password, users page, sign out) ----------
   function accountMenu() {
     const bar = document.querySelector('.nbin');
@@ -145,12 +185,16 @@
     const d = document.createElement('details');
     d.id = 'acct'; d.className = 'acct';
     d.innerHTML = '<summary aria-label="الحساب"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21c1.5-4 4.5-6 8-6s6.5 2 8 6"/></svg></summary>' +
-      '<div class="acctm"><b></b><small></small>' + (ME.role === 'admin' ? '<a href="/admin">المستخدمين والنسخ الاحتياطي</a>' : '') +
+      '<div class="acctm"><b></b><small></small>' + (ME.realRole === 'admin' ? '<a href="/admin">المستخدمين والنسخ الاحتياطي</a>' : '') +
+      (ME.realRole === 'admin' && !ME.previewing ? '<button type="button" id="acctPreview">شوف البرنامج زي...</button>' : '') +
+      (ME.previewing ? '<button type="button" id="acctPreviewStop">رجوع لحسابي</button>' : '') +
       '<a href="/admin#password">تغيير كلمة السر</a><button type="button" id="acctOut">تسجيل خروج</button></div>';
     d.querySelector('b').textContent = ME.name || ME.username;
     d.querySelector('small').textContent = ME.username + ' · ' + (ME.roleName || '');
     bar.appendChild(d);
     d.querySelector('#acctOut').addEventListener('click', async () => { await post('/api/logout', {}).catch(() => {}); location.href = '/login'; });
+    const pv = d.querySelector('#acctPreview'); if (pv) pv.addEventListener('click', () => { d.open = false; openPreviewPicker(); });
+    const ps = d.querySelector('#acctPreviewStop'); if (ps) ps.addEventListener('click', stopPreview);
     document.addEventListener('click', (e) => { if (!d.contains(e.target)) d.open = false; });
   }
   const css = document.createElement('style');
@@ -158,6 +202,14 @@
     .acct{position:relative;margin-inline-start:4px}.acct summary{list-style:none;cursor:pointer;display:grid;place-items:center;width:38px;height:38px;border-radius:8px;background:#ffffff1f;color:#fff}
     .acct summary::-webkit-details-marker{display:none}
     .acctm{position:absolute;inset-inline-end:0;top:44px;z-index:50;min-width:220px;background:var(--card,#fff);color:var(--txt,#222);border-radius:12px;box-shadow:0 12px 32px #0003;padding:12px;display:grid;gap:6px}
+    #pvbar{position:sticky;top:0;z-index:60;display:flex;align-items:center;justify-content:center;gap:12px;flex-wrap:wrap;min-height:44px;padding:6px 14px;background:#b7791f;color:#fff;font-size:14px;line-height:1.4;text-align:center}
+    #pvbar i{font-style:normal;opacity:.9}#pvbar button{background:#fff;color:#7a4f0e;border:0;border-radius:999px;padding:6px 14px;font:inherit;font-weight:700;cursor:pointer}
+    html:has(#pvbar) .nb{top:var(--pvH,44px)}
+    .pvdlg{border:0;border-radius:16px;padding:18px;width:min(440px,94vw);background:var(--card,#fff);color:var(--txt,#222);box-shadow:0 16px 48px #0004}
+    .pvdlg::backdrop{background:#0006}.pvdlg h3{margin:0 0 6px;color:var(--ink,#111)}.pvdlg p{margin:0 0 12px;color:var(--mut,#666);font-size:14px}.pvdlg b{display:block;margin:10px 0 6px;font-size:13px}
+    .pvl{display:grid;gap:6px}.pvl button{display:flex;justify-content:space-between;align-items:center;gap:8px;text-align:start;padding:10px 12px;border-radius:10px;border:1px solid var(--line,#e5e7eb);background:var(--card,#fff);color:var(--ink,#111);font:inherit;cursor:pointer}
+    .pvl button:hover{background:var(--soft,#f3f4f6)}.pvl small{color:var(--mut,#666)}.pverr{color:#d44c59!important}.pvx{display:flex;justify-content:end}
+    .pvx button{padding:8px 16px;border-radius:10px;border:0;background:var(--soft,#f3f4f6);font:inherit;cursor:pointer}
     .acctm b{color:var(--ink,#111)}.acctm small{color:var(--mut,#666);margin-bottom:4px}
     .acctm a,.acctm button{display:block;text-align:start;padding:9px 10px;border-radius:8px;color:var(--ink,#111);text-decoration:none;background:var(--soft,#f3f4f6);border:0;font:inherit;cursor:pointer}
     .role-keeper #ceApply,.role-keeper [data-apply],.role-keeper #addItem,.role-keeper [data-qa=newItem],.role-keeper #cardFix,.role-keeper #toCosts,
@@ -167,6 +219,7 @@
   css.textContent += '.nocost #toCosts,.nocost [data-qa=costs],.nocost #nav a[href="#costs"],.nocost #moreGrid a[href="#costs"],.nocost label.fl:has(input[name=cost]),.nocost #costKg{display:none!important}';
   css.textContent += ['orki', 'gw'].filter((o) => !ORGS.includes(o)).map((o) => '.orgs [data-org=' + o + ']{display:none!important}').join('');
   document.head.appendChild(css);
-  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', accountMenu); else accountMenu();
+  const boot = () => { accountMenu(); previewBanner(); };
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot); else boot();
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
 })();

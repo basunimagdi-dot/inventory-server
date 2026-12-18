@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { pool, migrate } from './lib/db.js';
-import { COLLECTIONS, ROLES, ROLE_NAMES, canRead, canReadCollection, writeRefusal, redact, protectHidden, orgsOf, mayUpload, mayReadPhotos } from './lib/rules.js';
+import { COLLECTIONS, ROLES, ROLE_NAMES, PREVIEW_REFUSAL, canRead, canReadCollection, writeRefusal, redact, protectHidden, orgsOf, mayUpload, mayReadPhotos } from './lib/rules.js';
 import {
   COOKIE, cookieOptions, createSession, endSession, userFromRequest, ensureFirstAdmin,
   hashPassword, checkPassword, passwordProblem, loginBlocked, loginFailed, loginOk,
@@ -44,7 +44,7 @@ const needUser = wrap(async (req, res, next) => {
 });
 const needAdmin = wrap(async (req, res, next) => {
   if (!(await attachUser(req))) throw new HttpError(401, 'unauthenticated', 'سجّل دخول الأول.');
-  if (req.user.role !== 'admin') throw new HttpError(403, 'forbidden', 'الصفحة دي للمدير بس.');
+  if (req.user.realRole !== 'admin') throw new HttpError(403, 'forbidden', 'الصفحة دي للمدير بس.');
   next();
 });
 // Every state-changing API call must carry this header (blocks cross-site form posts).
@@ -57,7 +57,7 @@ app.use('/api', needAppHeader);
 // ---------- pages ----------
 function pageFor(user) {
   const html = fs.readFileSync(pub('index.html'), 'utf8');
-  const me = JSON.stringify({ username: user.username, name: user.name, role: user.role, roleName: ROLE_NAMES[user.role], orgs: orgsOf(user), scope: user.scope || {} })
+  const me = JSON.stringify({ username: user.username, name: user.name, role: user.role, roleName: ROLE_NAMES[user.role], realRole: user.realRole, previewing: user.previewing || null, orgs: orgsOf(user), scope: user.scope || {} })
     .replace(/</g, '\\u003c');
   const inject = `<link rel="manifest" href="/manifest.webmanifest">\n<link rel="icon" href="/icon-192.png">\n<link rel="apple-touch-icon" href="/icon-180.png">\n<meta name="apple-mobile-web-app-title" content="المخازن">\n<script>window.__ME=${me};</script>\n<script src="/shim.js"></script>\n`;
   return html.replace('<title>', inject + '<title>');
@@ -73,7 +73,7 @@ app.get('/login', wrap(async (req, res) => {
 }));
 app.get('/admin', wrap(async (req, res) => {
   if (!(await attachUser(req))) return res.redirect('/login');
-  if (req.user.role !== 'admin') return res.redirect('/');
+  if (req.user.realRole !== 'admin') return res.redirect('/');
   res.set('Cache-Control', 'no-store').sendFile(pub('admin.html'));
 }));
 app.get('/shim.js', (req, res) => res.set('Cache-Control', 'no-cache').sendFile(pub('shim.js')));
@@ -108,8 +108,8 @@ app.post('/api/logout', wrap(async (req, res) => {
   res.clearCookie(COOKIE, { path: '/' }).json({ ok: true });
 }));
 app.get('/api/me', needUser, (req, res) => {
-  const { username, name, role, scope } = req.user;
-  res.json({ username, name, role, roleName: ROLE_NAMES[role], orgs: orgsOf(req.user), scope: scope || {} });
+  const { username, name, role, scope, realRole, previewing } = req.user;
+  res.json({ username, name, role, roleName: ROLE_NAMES[role], realRole, previewing: previewing || null, orgs: orgsOf(req.user), scope: scope || {} });
 });
 app.post('/api/me/password', needUser, express.json({ limit: '10kb' }), wrap(async (req, res) => {
   const { current, next: nw } = req.body || {};
@@ -246,7 +246,7 @@ app.post('/api/db/write', needUser, express.json({ limit: '2mb' }), wrap(async (
 
 // ---------- pictures (item photos, stocktake photos) ----------
 app.post('/api/assets', needUser, express.raw({ type: () => true, limit: '12mb' }), wrap(async (req, res) => {
-  if (!mayUpload(req.user)) throw new HttpError(403, 'permission_denied', 'حساب المتابعة للقراية بس.');
+  if (!mayUpload(req.user)) throw new HttpError(403, 'permission_denied', req.user.previewing ? PREVIEW_REFUSAL : 'حساب المتابعة للقراية بس.');
   const mime = String(req.get('Content-Type') || '').split(';')[0];
   if (!/^image\/(jpeg|png|webp|heic|heif|gif)$/.test(mime) || !req.body?.length) throw new HttpError(400, 'invalid_argument', 'الملف لازم يبقى صورة.');
   const id = newId();
@@ -284,6 +284,27 @@ app.post('/api/sample', needUser, express.json({ limit: '40mb' }), wrap(async (r
     console.error('sample failed:', e.status || '', e.message);
     throw new HttpError(502, 'sample_failed', 'قراية الصور فشلت، جرّب تاني.');
   }
+}));
+
+// ---------- preview: the general manager sees the app as someone else ----------
+app.post('/api/preview', needAdmin, express.json({ limit: '10kb' }), wrap(async (req, res) => {
+  const { userId, role } = req.body || {};
+  let preview;
+  if (userId) {
+    const { rows } = await pool.query('SELECT name, username, role, scope FROM users WHERE id = $1 AND active', [Number(userId)]);
+    const u = rows[0];
+    if (!u || u.role === 'admin') throw new HttpError(400, 'invalid_argument', 'اختار مستخدم مش مدير عام.');
+    preview = { role: u.role, scope: u.scope || {}, name: u.name || u.username };
+  } else {
+    if (!ROLES.includes(role) || role === 'admin') throw new HttpError(400, 'invalid_argument', 'اختار دور.');
+    preview = { role, scope: {}, name: ROLE_NAMES[role] };
+  }
+  await pool.query('UPDATE sessions SET preview = $1 WHERE token = $2', [preview, req.user.token]);
+  res.json({ ok: true });
+}));
+app.post('/api/preview/stop', needUser, wrap(async (req, res) => {
+  await pool.query('UPDATE sessions SET preview = NULL WHERE token = $1', [req.user.token]);
+  res.json({ ok: true });
 }));
 
 // ---------- admin: users, export, import ----------
