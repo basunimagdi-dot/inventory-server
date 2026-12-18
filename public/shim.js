@@ -164,4 +164,5 @@
     .role-viewer #qa,.role-viewer #scanBtn,.role-viewer #newCount,.role-viewer #ceSave,.role-viewer #ceDel{display:none!important}`;
   document.head.appendChild(css);
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', accountMenu); else accountMenu();
+  if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
 })();

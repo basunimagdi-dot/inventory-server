@@ -60,7 +60,7 @@ function pageFor(user) {
   const html = fs.readFileSync(pub('index.html'), 'utf8');
   const me = JSON.stringify({ username: user.username, name: user.name, role: user.role, roleName: ROLE_NAMES[user.role] })
     .replace(/</g, '\\u003c');
-  const inject = `<script>window.__ME=${me};</script>\n<script src="/shim.js"></script>\n`;
+  const inject = `<link rel="manifest" href="/manifest.webmanifest">\n<link rel="icon" href="/icon-192.png">\n<link rel="apple-touch-icon" href="/icon-180.png">\n<meta name="apple-mobile-web-app-title" content="المخازن">\n<script>window.__ME=${me};</script>\n<script src="/shim.js"></script>\n`;
   return html.replace('<title>', inject + '<title>');
 }
 
@@ -78,6 +78,14 @@ app.get('/admin', wrap(async (req, res) => {
   res.set('Cache-Control', 'no-store').sendFile(pub('admin.html'));
 }));
 app.get('/shim.js', (req, res) => res.set('Cache-Control', 'no-cache').sendFile(pub('shim.js')));
+// Installing the site as an app (these must load without signing in).
+app.get('/manifest.webmanifest', (req, res) => res.type('application/manifest+json').set('Cache-Control', 'no-cache').sendFile(pub('manifest.webmanifest')));
+app.get('/sw.js', (req, res) => res.type('application/javascript').set('Cache-Control', 'no-cache').sendFile(pub('sw.js')));
+app.get('/offline.html', (req, res) => res.set('Cache-Control', 'no-cache').sendFile(pub('offline.html')));
+for (const f of ['icon-180.png', 'icon-192.png', 'icon-512.png', 'icon-maskable-512.png']) {
+  app.get('/' + f, (req, res) => res.set('Cache-Control', 'public, max-age=86400').sendFile(pub(f)));
+}
+app.get('/favicon.ico', (req, res) => res.set('Cache-Control', 'public, max-age=86400').type('png').sendFile(pub('icon-192.png')));
 app.get('/healthz', wrap(async (req, res) => { await pool.query('SELECT 1'); res.type('text').send('ok'); }));
 
 // ---------- login ----------
