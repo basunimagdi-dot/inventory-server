@@ -166,7 +166,7 @@ say "8/8 Accounts"
 NEWACC=""
 if [ "$(su postgres -c "psql -d inventory -qtAc 'SELECT count(*) FROM users'")" = 0 ]; then
   AP="$(gen 10)"; EP="$(gen 10)"
-  as_app bash -c "cd '$APP' && '$NODE' --env-file='$ENVF' scripts/create-user.js admin 'المدير' admin '$AP' && '$NODE' --env-file='$ENVF' scripts/create-user.js esam 'أمين المخزن' keeper '$EP'" >/dev/null
+  as_app bash -c "cd '$APP' && '$NODE' --env-file='$ENVF' scripts/create-user.js admin 'المدير' admin '$AP' && '$NODE' --env-file='$ENVF' scripts/create-user.js esam 'مدير المخازن' wh_manager '$EP'" >/dev/null
   NEWACC=1
 else
   echo "Accounts already exist; nothing changed."
@@ -176,7 +176,7 @@ printf '\n\033[1;32m====================================================\033[0m\
 printf '\033[1;32m  The app is running:  %s\033[0m\n' "$URL"
 if [ -n "$NEWACC" ]; then
   printf '\n  Manager      user: admin   password: %s\n' "$AP"
-  printf '  Storekeeper  user: esam    password: %s\n' "$EP"
+  printf '  Warehouses   user: esam    password: %s\n' "$EP"
   printf '\n  Take a photo of this box now. These passwords are not shown again.\n'
   printf '  You can change them from the account menu in the app.\n'
 fi

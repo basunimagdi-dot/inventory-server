@@ -1,14 +1,14 @@
 // Create a user, or reset an existing user's password and role, from the server console.
-// node --env-file=/opt/inventory/.env scripts/create-user.js <username> <name> <admin|keeper|viewer> <password>
+// node --env-file=<settings file> scripts/create-user.js <username> <name> <admin|wh_manager|accountant> <password>
 import { pool, migrate } from '../lib/db.js';
 import { hashPassword, passwordProblem } from '../lib/auth.js';
 
 const [username, name, role, password] = process.argv.slice(2);
 if (!username || !role || !password) {
-  console.error('Usage: node scripts/create-user.js <username> <name> <admin|keeper|viewer> <password>');
+  console.error('Usage: node scripts/create-user.js <username> <name> <admin|wh_manager|accountant> <password>');
   process.exit(1);
 }
-if (!['admin', 'keeper', 'viewer'].includes(role)) { console.error('Role must be admin, keeper or viewer.'); process.exit(1); }
+if (!['admin', 'wh_manager', 'accountant'].includes(role)) { console.error('From the console use admin, wh_manager or accountant; set storekeepers and viewers from the users page.'); process.exit(1); }
 const problem = passwordProblem(password);
 if (problem) { console.error('Password must be at least 8 characters.'); process.exit(1); }
 await migrate();

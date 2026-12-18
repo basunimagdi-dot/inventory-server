@@ -36,6 +36,10 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid 
 .tag.off{background:#d44c5922;color:var(--r)}
 .msg{min-height:1.5em;margin:10px 0 0;font-size:14px}.msg.bad{color:var(--r)}.msg.good{color:var(--ok)}
 dialog{border:0;border-radius:16px;padding:18px;width:min(420px,94vw);background:var(--card);color:var(--txt);box-shadow:0 16px 48px #0004}
+.scope{display:grid;gap:6px}.scope:empty{display:none}.scope b{font-size:13px}
+.chips{display:flex;flex-wrap:wrap;gap:8px}.chips label{display:flex;align-items:center;gap:6px;background:var(--soft);border-radius:999px;padding:6px 12px;font-size:14px;font-weight:500;cursor:pointer}
+.chips input{width:auto;min-height:auto;margin:0;accent-color:#714B67}
+.u .scopetxt{color:var(--mut);font-size:12.5px;display:block}
 dialog::backdrop{background:#0006}dialog form{display:grid;gap:12px}dialog .row{justify-content:end}
 </style>
 </head>
@@ -44,14 +48,15 @@ dialog::backdrop{background:#0006}dialog form{display:grid;gap:12px}dialog .row{
 <main>
   <section id="usersSec" hidden>
     <h2>المستخدمين</h2>
-    <p class="hint">المدير: كل حاجة. أمين المخزن: مخازن أوركيم بس، يرفع الجرد ويراجعه، والاعتماد للمدير. المتابع: يشوف بس.</p>
+    <p class="hint"><b>مدير عام:</b> كل حاجة. <b>مدير مخازن:</b> كل مخازن أوركيم، ويعتمد الجرد ويعدّل الأرصدة والتكاليف. <b>أمين مخزن:</b> المخازن اللي تختارها له بس، يرفع الجرد ويراجعه، ومبيشوفش التكاليف. <b>محاسب:</b> جولدن ويف كلها. <b>متابع:</b> يشوف الشركات اللي تختارها له من غير أي تعديل.</p>
     <div id="users"></div>
     <h2 style="margin-top:18px">مستخدم جديد</h2>
     <form id="newU" class="row">
       <label for="nuName">الاسم<input id="nuName" name="name" placeholder="عصام مراد" required></label>
       <label for="nuUser">اسم المستخدم (إنجليزي)<input id="nuUser" name="username" dir="ltr" autocapitalize="none" placeholder="esam" required></label>
-      <label for="nuRole">الدور<select id="nuRole" name="role"><option value="keeper">أمين مخزن</option><option value="viewer">متابع</option><option value="admin">مدير</option></select></label>
+      <label for="nuRole">الدور<select id="nuRole" name="role"></select></label>
       <label for="nuPass">كلمة السر (8 على الأقل)<input id="nuPass" name="password" dir="ltr" type="text" autocomplete="new-password" required minlength="8"></label>
+      <div class="scope" id="nuScope" style="flex-basis:100%"></div>
       <button class="p" type="submit">إضافة</button>
     </form>
     <p class="msg" id="uMsg" role="status"></p>
@@ -80,6 +85,13 @@ dialog::backdrop{background:#0006}dialog form{display:grid;gap:12px}dialog .row{
   </section>
 </main>
 
+<dialog id="permDlg"><form method="dialog" id="permF">
+  <h2 id="permT">الصلاحيات</h2>
+  <label for="permRole" style="display:grid;gap:4px;font-size:13px;font-weight:500">الدور<select id="permRole"></select></label>
+  <div class="scope" id="permScope"></div>
+  <p class="msg bad" id="permErr"></p>
+  <div class="row"><button type="button" id="permX">إلغاء</button><button class="p" type="submit">حفظ</button></div>
+</form></dialog>
 <dialog id="pwDlg"><form method="dialog" id="pwDlgF">
   <h2 id="pwDlgT">كلمة سر جديدة</h2>
   <label for="pwDlgIn" style="display:grid;gap:4px;font-size:13px;font-weight:500">كلمة السر (8 على الأقل)<input id="pwDlgIn" dir="ltr" type="text" autocomplete="new-password" minlength="8" required></label>
@@ -89,7 +101,29 @@ dialog::backdrop{background:#0006}dialog form{display:grid;gap:12px}dialog .row{
 <script>
 const H = { 'Content-Type': 'application/json', 'X-App': '1' };
 const $ = (s) => document.querySelector(s);
-const ROLES = { admin: 'مدير', keeper: 'أمين مخزن', viewer: 'متابع' };
+let ROLES = { admin: 'مدير عام', wh_manager: 'مدير مخازن', keeper: 'أمين مخزن', accountant: 'محاسب', viewer: 'متابع' };
+const ROLE_ORDER = ['keeper', 'wh_manager', 'accountant', 'viewer', 'admin'];
+const ORG_NAMES = { orki: 'مصنع أوركيم', gw: 'جولدن ويف' };
+let WH = [], USERS = [], permFor = null;
+const roleOptions = (sel) => ROLE_ORDER.map((k) => `<option value="${k}" ${k === sel ? 'selected' : ''}>${ROLES[k]}</option>`).join('');
+function scopeHTML(role, scope, prefix) {
+  scope = scope || {};
+  if (role === 'keeper') {
+    const ws = WH.filter((w) => w.org === 'orki'), on = new Set(scope.warehouses || []);
+    return '<b>المخازن المسؤول عنها</b><div class="chips">' + (ws.length ? ws.map((w) => `<label><input type="checkbox" name="${prefix}wh" value="${esc(w.id)}" ${on.has(w.id) ? 'checked' : ''}>${esc(w.name || w.id)}</label>`).join('') : '<span>مفيش مخازن لأوركيم لسه.</span>') + '</div>';
+  }
+  if (role === 'viewer') {
+    const on = new Set(scope.orgs || ['orki', 'gw']);
+    return '<b>يتابع أنهي شركة</b><div class="chips">' + Object.entries(ORG_NAMES).map(([k, v]) => `<label><input type="checkbox" name="${prefix}org" value="${k}" ${on.has(k) ? 'checked' : ''}>${v}</label>`).join('') + '</div>';
+  }
+  return '';
+}
+const readScope = (box, prefix) => ({ warehouses: [...box.querySelectorAll(`input[name=${prefix}wh]:checked`)].map((i) => i.value), orgs: [...box.querySelectorAll(`input[name=${prefix}org]:checked`)].map((i) => i.value) });
+function scopeText(u) {
+  if (u.role === 'keeper') { const ws = u.scope?.warehouses || []; return ws.length ? 'المخازن: ' + ws.map((id) => (WH.find((w) => w.id === id) || {}).name || id).join('، ') : 'كل مخازن أوركيم'; }
+  if (u.role === 'viewer') { const o = u.scope?.orgs || []; return o.length ? 'يتابع: ' + o.map((k) => ORG_NAMES[k]).join(' و') : 'يتابع الشركتين'; }
+  return { admin: 'كل حاجة', wh_manager: 'كل مخازن أوركيم', accountant: 'جولدن ويف' }[u.role] || '';
+}
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 async function api(url, data, method) {
   const r = await fetch(url, { method: method || (data ? 'POST' : 'GET'), headers: H, body: data ? JSON.stringify(data) : undefined });
@@ -102,11 +136,13 @@ function say(el, text, ok) { el.textContent = text; el.className = 'msg ' + (ok 
 
 let me = null, pwFor = null;
 async function loadUsers() {
-  const { users, me: myId } = await api('/api/users');
+  const { users, me: myId, roles, warehouses } = await api('/api/users');
+  ROLES = roles || ROLES; WH = warehouses || []; USERS = users;
+  $('#nuRole').innerHTML = roleOptions($('#nuRole').value || 'keeper'); $('#nuScope').innerHTML = scopeHTML($('#nuRole').value, {}, 'nu');
   $('#users').innerHTML = users.map((u) => `<div class="u"><div><b>${esc(u.name || u.username)}</b><span class="tag">${ROLES[u.role]}</span>${u.active ? '' : '<span class="tag off">موقوف</span>'}
-    <small dir="ltr" style="text-align:right">${esc(u.username)}</small></div>
+    <small dir="ltr" style="text-align:right">${esc(u.username)}</small><span class="scopetxt">${esc(scopeText(u))}</span></div>
     <div class="acts">${u.id === myId ? '<small>حسابك</small>' : `
-      <select data-role="${u.id}" aria-label="دور ${esc(u.name || u.username)}">${Object.entries(ROLES).map(([k, v]) => `<option value="${k}" ${k === u.role ? 'selected' : ''}>${v}</option>`).join('')}</select>
+      <button type="button" data-perm="${u.id}">الصلاحيات</button>
       <button type="button" data-pw="${u.id}" data-n="${esc(u.name || u.username)}">كلمة سر جديدة</button>
       <button type="button" class="${u.active ? 'd' : ''}" data-act="${u.id}" data-on="${u.active ? 0 : 1}">${u.active ? 'إيقاف' : 'تفعيل'}</button>`}</div></div>`).join('');
 }
@@ -115,24 +151,28 @@ async function loadUsers() {
   if (me.role === 'admin') { $('#usersSec').hidden = false; $('#backupSec').hidden = false; await loadUsers(); }
 })().catch((e) => say($('#pwMsg'), e.message));
 
-$('#users').addEventListener('change', async (e) => {
-  const s = e.target.closest('[data-role]'); if (!s) return;
-  try { await api('/api/users/' + s.dataset.role, { role: s.value }); say($('#uMsg'), 'اتغيّر الدور.', true); } catch (err) { say($('#uMsg'), err.message); }
-  loadUsers();
-});
 $('#users').addEventListener('click', async (e) => {
-  const a = e.target.closest('[data-act]'), p = e.target.closest('[data-pw]');
+  const a = e.target.closest('[data-act]'), p = e.target.closest('[data-pw]'), g = e.target.closest('[data-perm]');
+  if (g) { const u = USERS.find((x) => String(x.id) === g.dataset.perm); permFor = u; $('#permT').textContent = 'صلاحيات ' + (u.name || u.username); $('#permRole').innerHTML = roleOptions(u.role); $('#permScope').innerHTML = scopeHTML(u.role, u.scope, 'pm'); $('#permErr').textContent = ''; $('#permDlg').showModal(); }
   if (a) { try { await api('/api/users/' + a.dataset.act, { active: a.dataset.on === '1' }); say($('#uMsg'), a.dataset.on === '1' ? 'الحساب اتفعّل.' : 'الحساب اتوقف، واتقفلت جلساته.', true); } catch (err) { say($('#uMsg'), err.message); } loadUsers(); }
   if (p) { pwFor = p.dataset.pw; $('#pwDlgT').textContent = 'كلمة سر جديدة لـ ' + p.dataset.n; $('#pwDlgIn').value = ''; $('#pwDlg').showModal(); }
 });
 $('#pwDlgX').addEventListener('click', () => $('#pwDlg').close());
+$('#permX').addEventListener('click', () => $('#permDlg').close());
+$('#permRole').addEventListener('change', () => { $('#permScope').innerHTML = scopeHTML($('#permRole').value, permFor?.role === $('#permRole').value ? permFor.scope : {}, 'pm'); });
+$('#nuRole').addEventListener('change', () => { $('#nuScope').innerHTML = scopeHTML($('#nuRole').value, {}, 'nu'); });
+$('#permF').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  try { await api('/api/users/' + permFor.id, { role: $('#permRole').value, scope: readScope($('#permScope'), 'pm') }); $('#permDlg').close(); say($('#uMsg'), 'اتحفظت الصلاحيات. المستخدم هيحتاج يدخل تاني.', true); loadUsers(); }
+  catch (err) { $('#permErr').textContent = err.message; }
+});
 $('#pwDlgF').addEventListener('submit', async (e) => {
   e.preventDefault();
   try { await api('/api/users/' + pwFor, { password: $('#pwDlgIn').value }); $('#pwDlg').close(); say($('#uMsg'), 'اتغيّرت كلمة السر. ابعتها للموظف بنفسك.', true); } catch (err) { say($('#uMsg'), err.message); }
 });
 $('#newU').addEventListener('submit', async (e) => {
   e.preventDefault(); const f = e.target;
-  try { await api('/api/users', { name: f.name.value, username: f.username.value, role: f.role.value, password: f.password.value }); f.reset(); say($('#uMsg'), 'المستخدم اتضاف.', true); loadUsers(); } catch (err) { say($('#uMsg'), err.message); }
+  try { await api('/api/users', { name: f.name.value, username: f.username.value, role: f.role.value, scope: readScope($('#nuScope'), 'nu'), password: f.password.value }); f.reset(); $('#nuScope').innerHTML = scopeHTML($('#nuRole').value, {}, 'nu'); say($('#uMsg'), 'المستخدم اتضاف.', true); loadUsers(); } catch (err) { say($('#uMsg'), err.message); }
 });
 $('#pwF').addEventListener('submit', async (e) => {
   e.preventDefault(); const f = e.target;

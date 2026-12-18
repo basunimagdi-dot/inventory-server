@@ -4,9 +4,10 @@
   const ME = window.__ME || { role: 'viewer' };
   const H = { 'Content-Type': 'application/json', 'X-App': '1' };
 
-  // Account roles: the keeper (أمين مخزن) only works on Orkim.
+  // Account roles: each user sees only the companies he works in.
   document.documentElement.classList.add('role-' + ME.role);
-  if (ME.role === 'keeper') { try { localStorage.setItem('org', 'orki'); } catch (e) {} }
+  const ORGS = Array.isArray(ME.orgs) && ME.orgs.length ? ME.orgs : ['orki', 'gw'];
+  try { if (!ORGS.includes(localStorage.getItem('org') || 'orki')) localStorage.setItem('org', ORGS[0]); } catch (e) {}
 
   function apiError(status, body) {
     if (status === 401) { location.href = '/login'; }
@@ -158,10 +159,11 @@
     .acctm{position:absolute;inset-inline-end:0;top:44px;z-index:50;min-width:220px;background:var(--card,#fff);color:var(--txt,#222);border-radius:12px;box-shadow:0 12px 32px #0003;padding:12px;display:grid;gap:6px}
     .acctm b{color:var(--ink,#111)}.acctm small{color:var(--mut,#666);margin-bottom:4px}
     .acctm a,.acctm button{display:block;text-align:start;padding:9px 10px;border-radius:8px;color:var(--ink,#111);text-decoration:none;background:var(--soft,#f3f4f6);border:0;font:inherit;cursor:pointer}
-    .role-keeper .orgs [data-org=gw],.role-keeper #ceApply,.role-keeper [data-apply],.role-keeper #cardFix,.role-keeper #toCosts,
+    .role-keeper #ceApply,.role-keeper [data-apply],.role-keeper #addItem,.role-keeper [data-qa=newItem],.role-keeper #cardFix,.role-keeper #toCosts,
     .role-keeper [data-qa=costs],.role-keeper #nav a[href="#costs"],.role-keeper #nav a[href="#setup"],.role-keeper #moreGrid a[href="#costs"],.role-keeper #moreGrid a[href="#setup"]{display:none!important}
     .role-viewer #ceApply,.role-viewer [data-apply],.role-viewer #cardFix,.role-viewer #cardEd,.role-viewer #cardMv,.role-viewer #addItem,.role-viewer #toCosts,
     .role-viewer #qa,.role-viewer #scanBtn,.role-viewer #newCount,.role-viewer #ceSave,.role-viewer #ceDel{display:none!important}`;
+  css.textContent += ['orki', 'gw'].filter((o) => !ORGS.includes(o)).map((o) => '.orgs [data-org=' + o + ']{display:none!important}').join('');
   document.head.appendChild(css);
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', accountMenu); else accountMenu();
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});

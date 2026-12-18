@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { pool, migrate } from './lib/db.js';
-import { COLLECTIONS, canRead, canReadCollection, writeRefusal } from './lib/rules.js';
+import { COLLECTIONS, ROLES, ROLE_NAMES, canRead, canReadCollection, writeRefusal, redact, orgsOf, mayUpload, mayReadPhotos } from './lib/rules.js';
 import {
   COOKIE, cookieOptions, createSession, endSession, userFromRequest, ensureFirstAdmin,
   hashPassword, checkPassword, passwordProblem, loginBlocked, loginFailed, loginOk,
@@ -29,7 +29,6 @@ app.use((req, res, next) => {
 
 const ID_RE = /^[A-Za-z0-9_-]{1,80}$/;
 const FIELD_RE = /^[A-Za-z_][A-Za-z0-9_]{0,40}$/;
-const ROLE_NAMES = { admin: 'مدير', keeper: 'أمين مخزن', viewer: 'متابع' };
 const newId = () => crypto.randomBytes(15).toString('base64url').replace(/[-_]/g, '').slice(0, 20).toLowerCase();
 
 class HttpError extends Error {
@@ -58,7 +57,7 @@ app.use('/api', needAppHeader);
 // ---------- pages ----------
 function pageFor(user) {
   const html = fs.readFileSync(pub('index.html'), 'utf8');
-  const me = JSON.stringify({ username: user.username, name: user.name, role: user.role, roleName: ROLE_NAMES[user.role] })
+  const me = JSON.stringify({ username: user.username, name: user.name, role: user.role, roleName: ROLE_NAMES[user.role], orgs: orgsOf(user), scope: user.scope || {} })
     .replace(/</g, '\\u003c');
   const inject = `<link rel="manifest" href="/manifest.webmanifest">\n<link rel="icon" href="/icon-192.png">\n<link rel="apple-touch-icon" href="/icon-180.png">\n<meta name="apple-mobile-web-app-title" content="المخازن">\n<script>window.__ME=${me};</script>\n<script src="/shim.js"></script>\n`;
   return html.replace('<title>', inject + '<title>');
@@ -109,8 +108,8 @@ app.post('/api/logout', wrap(async (req, res) => {
   res.clearCookie(COOKIE, { path: '/' }).json({ ok: true });
 }));
 app.get('/api/me', needUser, (req, res) => {
-  const { username, name, role } = req.user;
-  res.json({ username, name, role, roleName: ROLE_NAMES[role] });
+  const { username, name, role, scope } = req.user;
+  res.json({ username, name, role, roleName: ROLE_NAMES[role], orgs: orgsOf(req.user), scope: scope || {} });
 });
 app.post('/api/me/password', needUser, express.json({ limit: '10kb' }), wrap(async (req, res) => {
   const { current, next: nw } = req.body || {};
@@ -188,8 +187,8 @@ app.post('/api/db/query', needUser, express.json({ limit: '50kb' }), wrap(async 
   const n = Number(limit);
   if (n > 0) sql += ` LIMIT ${Math.min(Math.floor(n), 25000)}`;
   const { rows } = await pool.query(sql, params);
-  const whOrg = req.user.role === 'keeper' ? await warehouseOrgs() : {};
-  res.json({ docs: rows.filter((r) => canRead(req.user, collection, r.data, whOrg)).map((r) => ({ id: r.id, data: r.data })) });
+  const whOrg = req.user.role === 'admin' ? {} : await warehouseOrgs();
+  res.json({ docs: rows.filter((r) => canRead(req.user, collection, r.data, whOrg, r.id)).map((r) => ({ id: r.id, data: redact(req.user, collection, r.data) })) });
 }));
 
 app.post('/api/db/get', needUser, express.json({ limit: '10kb' }), wrap(async (req, res) => {
@@ -197,8 +196,8 @@ app.post('/api/db/get', needUser, express.json({ limit: '10kb' }), wrap(async (r
   checkCollection(collection); checkId(id);
   const { rows } = await pool.query('SELECT data FROM docs WHERE collection = $1 AND id = $2', [collection, id]);
   const d = rows[0]?.data;
-  const ok = d && canRead(req.user, collection, d, req.user.role === 'keeper' ? await warehouseOrgs() : {});
-  res.json(ok ? { exists: true, data: d } : { exists: false });
+  const ok = d && canRead(req.user, collection, d, req.user.role === 'admin' ? {} : await warehouseOrgs(), id);
+  res.json(ok ? { exists: true, data: redact(req.user, collection, d) } : { exists: false });
 }));
 
 app.post('/api/db/write', needUser, express.json({ limit: '2mb' }), wrap(async (req, res) => {
@@ -222,7 +221,7 @@ app.post('/api/db/write', needUser, express.json({ limit: '2mb' }), wrap(async (
     } else after = stripDeletes(data);
     const whOrg = await warehouseOrgs(client);
     if (collection === 'warehouses' && after) whOrg[id] = after.org || 'orki';
-    const refusal = writeRefusal(req.user, collection, before, after, whOrg);
+    const refusal = writeRefusal(req.user, collection, before, after, whOrg, id);
     if (refusal) throw new HttpError(403, 'permission_denied', refusal);
     if (after) {
       await client.query(
@@ -246,7 +245,7 @@ app.post('/api/db/write', needUser, express.json({ limit: '2mb' }), wrap(async (
 
 // ---------- pictures (item photos, stocktake photos) ----------
 app.post('/api/assets', needUser, express.raw({ type: () => true, limit: '12mb' }), wrap(async (req, res) => {
-  if (req.user.role === 'viewer') throw new HttpError(403, 'permission_denied', 'حساب المتابعة للقراية بس.');
+  if (!mayUpload(req.user)) throw new HttpError(403, 'permission_denied', 'حساب المتابعة للقراية بس.');
   const mime = String(req.get('Content-Type') || '').split(';')[0];
   if (!/^image\/(jpeg|png|webp|heic|heif|gif)$/.test(mime) || !req.body?.length) throw new HttpError(400, 'invalid_argument', 'الملف لازم يبقى صورة.');
   const id = newId();
@@ -262,11 +261,11 @@ app.get('/_blob/:id', needUser, wrap(async (req, res) => {
 
 // ---------- reading handwritten stocktake photos ----------
 app.get('/api/sample/limits', needUser, (req, res) => {
-  res.json({ images: sampleEnabled() && req.user.role !== 'viewer' ? IMAGE_LIMITS : null });
+  res.json({ images: sampleEnabled() && mayReadPhotos(req.user) ? IMAGE_LIMITS : null });
 });
 app.post('/api/sample', needUser, express.json({ limit: '40mb' }), wrap(async (req, res) => {
   if (!sampleEnabled()) throw new HttpError(503, 'unavailable', 'قراية الصور مش متفعّلة على السيرفر.');
-  if (req.user.role === 'viewer') throw new HttpError(403, 'permission_denied', 'حساب المتابعة للقراية بس.');
+  if (!mayReadPhotos(req.user)) throw new HttpError(403, 'permission_denied', 'قراية صور الجرد لأمناء المخازن والمديرين.');
   const { prompt, images } = req.body || {};
   if (typeof prompt !== 'string' || !prompt || prompt.length > 200e3) throw new HttpError(400, 'invalid_argument', 'طلب غير صالح.');
   if (!Array.isArray(images) || !images.length || images.length > IMAGE_LIMITS.maxCount) throw new HttpError(400, 'invalid_argument', 'عدد الصور غير صالح.');
@@ -287,20 +286,38 @@ app.post('/api/sample', needUser, express.json({ limit: '40mb' }), wrap(async (r
 }));
 
 // ---------- admin: users, export, import ----------
+// Keeps only what applies to the role: warehouses for a storekeeper, companies for a viewer.
+async function cleanScope(role, scope) {
+  const s = scope && typeof scope === 'object' ? scope : {};
+  if (role === 'keeper') {
+    const ids = Array.isArray(s.warehouses) ? s.warehouses.map(String) : [];
+    const { rows } = await pool.query("SELECT id FROM docs WHERE collection = 'warehouses' AND COALESCE(data->>'org','orki') = 'orki' AND id = ANY($1)", [ids]);
+    if (!rows.length) throw new HttpError(400, 'invalid_argument', 'اختار مخزن واحد على الأقل لأمين المخزن.');
+    return { warehouses: rows.map((r) => r.id) };
+  }
+  if (role === 'viewer') {
+    const orgs = (Array.isArray(s.orgs) ? s.orgs : []).filter((o) => o === 'orki' || o === 'gw');
+    if (!orgs.length) throw new HttpError(400, 'invalid_argument', 'اختار شركة واحدة على الأقل للمتابع.');
+    return { orgs };
+  }
+  return {};
+}
 app.get('/api/users', needAdmin, wrap(async (req, res) => {
-  const { rows } = await pool.query('SELECT id, username, name, role, active, created_at FROM users ORDER BY id');
-  res.json({ users: rows, me: req.user.id });
+  const { rows } = await pool.query('SELECT id, username, name, role, scope, active, created_at FROM users ORDER BY id');
+  const wh = await pool.query("SELECT id, data->>'name' AS name, COALESCE(data->>'org','orki') AS org FROM docs WHERE collection = 'warehouses' ORDER BY (data->>'order')::numeric NULLS LAST, id");
+  res.json({ users: rows, me: req.user.id, roles: ROLE_NAMES, warehouses: wh.rows });
 }));
 app.post('/api/users', needAdmin, express.json({ limit: '10kb' }), wrap(async (req, res) => {
   const username = String(req.body?.username || '').trim().toLowerCase();
   const name = String(req.body?.name || '').trim().slice(0, 80);
   const role = req.body?.role;
   if (!/^[a-z0-9._-]{3,32}$/.test(username)) throw new HttpError(400, 'invalid_argument', 'اسم المستخدم: من 3 لـ 32 حرف إنجليزي أو رقم.');
-  if (!ROLE_NAMES[role]) throw new HttpError(400, 'invalid_argument', 'اختار الدور.');
+  if (!ROLES.includes(role)) throw new HttpError(400, 'invalid_argument', 'اختار الدور.');
+  const scope = await cleanScope(role, req.body?.scope);
   const p = passwordProblem(req.body?.password);
   if (p) throw new HttpError(400, 'weak_password', p);
   try {
-    await pool.query('INSERT INTO users (username, name, role, pass_hash) VALUES ($1,$2,$3,$4)', [username, name, role, await hashPassword(req.body.password)]);
+    await pool.query('INSERT INTO users (username, name, role, scope, pass_hash) VALUES ($1,$2,$3,$4,$5)', [username, name, role, scope, await hashPassword(req.body.password)]);
   } catch (e) {
     if (e.code === '23505') throw new HttpError(409, 'exists', 'اسم المستخدم ده موجود.');
     throw e;
@@ -309,9 +326,9 @@ app.post('/api/users', needAdmin, express.json({ limit: '10kb' }), wrap(async (r
 }));
 app.post('/api/users/:id', needAdmin, express.json({ limit: '10kb' }), wrap(async (req, res) => {
   const id = Number(req.params.id);
-  const { name, role, active, password } = req.body || {};
+  const { name, role, active, password, scope } = req.body || {};
   if (id === req.user.id && (active === false || (role && role !== 'admin'))) throw new HttpError(400, 'invalid_argument', 'مينفعش توقف حسابك أو تشيل منه صلاحية المدير.');
-  if (role !== undefined && !ROLE_NAMES[role]) throw new HttpError(400, 'invalid_argument', 'دور غير صالح.');
+  if (role !== undefined && !ROLES.includes(role)) throw new HttpError(400, 'invalid_argument', 'دور غير صالح.');
   if (password !== undefined) {
     const p = passwordProblem(password);
     if (p) throw new HttpError(400, 'weak_password', p);
@@ -319,7 +336,13 @@ app.post('/api/users/:id', needAdmin, express.json({ limit: '10kb' }), wrap(asyn
     await pool.query('DELETE FROM sessions WHERE user_id = $1', [id]);
   }
   if (name !== undefined) await pool.query('UPDATE users SET name = $1 WHERE id = $2', [String(name).slice(0, 80), id]);
-  if (role !== undefined) await pool.query('UPDATE users SET role = $1 WHERE id = $2', [role, id]);
+  if (role !== undefined || scope !== undefined) {
+    const cur = (await pool.query('SELECT role FROM users WHERE id = $1', [id])).rows[0];
+    if (!cur) throw new HttpError(404, 'not_found', 'المستخدم مش موجود.');
+    const r = role ?? cur.role;
+    await pool.query('UPDATE users SET role = $1, scope = $2 WHERE id = $3', [r, await cleanScope(r, scope), id]);
+    await pool.query('DELETE FROM sessions WHERE user_id = $1', [id]);
+  }
   if (active !== undefined) {
     await pool.query('UPDATE users SET active = $1 WHERE id = $2', [!!active, id]);
     if (!active) await pool.query('DELETE FROM sessions WHERE user_id = $1', [id]);
