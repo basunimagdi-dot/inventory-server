@@ -11,6 +11,8 @@
 | `server.js` | السيرفر: تسجيل الدخول، البيانات، التحديث اللحظي، الصور، المستخدمين، النسخ الاحتياطي |
 | `lib/rules.js` | الصلاحيات |
 | `public/login.html` · `public/admin.html` | شاشة الدخول، وشاشة المستخدمين والنسخ الاحتياطي |
+| `scripts/install-server.sh` | التركيب على السيرفر والتحديث التلقائي من GitHub |
+| `scripts/create-user.js` | إضافة مستخدم أو تغيير كلمة سره من السيرفر |
 | `scripts/import.js` | استيراد ملف بيانات من سطر الأوامر (اختياري) |
 
 ## الأدوار
@@ -23,34 +25,37 @@
 
 الصلاحيات دي السيرفر هو اللي بيطبّقها، مش الشاشة بس.
 
-## التشغيل على Droplet فيه CloudPanel (الطريقة المستخدمة)
+## التركيب على السيرفر (Droplet) بأمر واحد
 
-السيرفر كله على الـ Droplet: البرنامج وقاعدة البيانات PostgreSQL. CloudPanel بيدير الدومين وشهادة HTTPS.
+من لوحة DigitalOcean: الـ Droplet ← **Access** ← **Launch Droplet Console**، والصق السطر ده:
 
-1. **الدومين:** خلّي سجل **A** للدومين (أو subdomain زي `stock.example.com`) يشاور على IP الـ Droplet.
-2. **CloudPanel ← Add Site ← Create a Node.js Site:**
-   - Domain Name: الدومين
-   - Node.js Version: **22**
-   - App Port: **3000**
-   - Site User و Password: اختارهم واحفظهم.
-3. **ارفع الكود:** من CloudPanel ← الموقع ← **File Manager**، ادخل `htdocs/<الدومين>` وارفع `inventory-server-code.zip`.
-4. **DigitalOcean ← Droplet ← Access ← Launch Droplet Console** (بيفتح كـ root)، والصق الأمر ده بعد ما تغيّر `SITEUSER` و`DOMAIN`:
-   ```bash
-   apt-get install -y unzip && cd /home/SITEUSER/htdocs/DOMAIN && unzip -o inventory-server-code.zip && bash scripts/setup-cloudpanel.sh SITEUSER DOMAIN 3000
-   ```
-   هيسألك عن اسم دخول المدير، وكلمة السر (مش هتظهر وانت بتكتب)، ومفتاح Anthropic (اختياري، Enter للتخطي).
-   السكريبت بيركّب PostgreSQL، ويعمل قاعدة البيانات بكلمة سر عشوائية، ويشغّل البرنامج كخدمة بتشتغل لوحدها بعد أي إعادة تشغيل.
-5. **CloudPanel ← الموقع ← SSL/TLS ← New Let's Encrypt Certificate.**
-6. افتح `https://الدومين`، ادخل، واستورد ملف البيانات من شاشة الإعدادات، وضيف الموظفين.
-
-**تحديث البرنامج بعدين:** ارفع النسخة الجديدة من الـ zip وفكها مكان القديمة، وبعدين من الـ Console:
 ```bash
-cd /home/SITEUSER/htdocs/DOMAIN && unzip -o inventory-server-code.zip && bash scripts/update-cloudpanel.sh SITEUSER DOMAIN
+curl -fsSL https://raw.githubusercontent.com/basunimagdi-dot/inventory-server/main/scripts/install-server.sh | bash
 ```
 
-**لو حصلت مشكلة:** `journalctl -u inventory -n 50 --no-pager` بيوريك آخر رسائل البرنامج.
+السكريبت بيعمل كل حاجة لوحده:
+- بيركّب PostgreSQL و Node.js 22، ويعمل قاعدة البيانات بكلمة سر عشوائية.
+- بيسحب الكود من GitHub ويشغّل البرنامج كخدمة بتقوم لوحدها بعد أي إعادة تشغيل.
+- **بيشيّك على GitHub كل دقيقة:** أي تعديل يترفع على المستودع بيوصل السيرفر لوحده.
+- لو السيرفر عليه CloudPanel، بيعمل موقع بعنوان `IP.sslip.io` ويحاول يطلّعله شهادة HTTPS. لو مفيش CloudPanel، البرنامج بيرد على `http://IP:3000`.
+- بيعمل حسابين: `admin` (مدير) و`esam` (أمين مخزن)، ويطبع كلمات السر **مرة واحدة**. صوّرها.
 
-**نسخ احتياطي:** فعّل **Backups** للـ Droplet من لوحة DigitalOcean (نسخة أسبوعية للسيرفر كله)، ونزّل نسخة بيانات من شاشة الإعدادات من وقت للتاني.
+السكريبت آمن لو اتشغّل تاني: بيحتفظ بقاعدة البيانات والحسابات والإعدادات.
+
+**بعد التركيب:** ادخل بحساب `admin`، ومن أيقونة الحساب ← **المستخدمين والنسخ الاحتياطي** استورد ملف البيانات، وغيّر كلمات السر لو حبيت، وضيف أي موظف تاني.
+
+**أوامر مفيدة على السيرفر:**
+
+| الأمر | بيعمل إيه |
+|---|---|
+| `journalctl -u inventory -n 50 --no-pager` | آخر رسائل البرنامج (لو فيه مشكلة) |
+| `journalctl -u inventory-update -n 20 --no-pager` | آخر التحديثات اللي اتسحبت من GitHub |
+| `systemctl restart inventory` | إعادة تشغيل البرنامج |
+| `cd /opt/inventory/app && runuser -u inventory -- /opt/node22/bin/node --env-file=/opt/inventory/.env scripts/create-user.js admin "المدير" admin NEW-PASSWORD` | إرجاع كلمة سر المدير لو اتنسيت |
+
+الإعدادات (عنوان الموقع، قاعدة البيانات، مفتاح Anthropic) في `/opt/inventory/.env`. بعد تعديله: `systemctl restart inventory`.
+
+**نسخ احتياطي:** فعّل **Backups** للـ Droplet من لوحة DigitalOcean، ونزّل نسخة بيانات من شاشة الإعدادات من وقت للتاني.
 
 ## بديل: DigitalOcean App Platform
 
