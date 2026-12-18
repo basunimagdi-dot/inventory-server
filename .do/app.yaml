@@ -1,12 +1,12 @@
 # DigitalOcean App Platform spec (اختياري: تقدر تعمل نفس الحاجة من لوحة التحكم)
-# غيّر YOUR_GITHUB_USER/inventory-server لاسم المستودع بتاعك.
+# غيّر basunimagdi-dot/inventory-server لاسم المستودع بتاعك.
 # القيم السرية (ADMIN_PASSWORD و ANTHROPIC_API_KEY) اكتبها في لوحة التحكم، مش هنا.
 name: inventory
 region: fra
 services:
   - name: web
     github:
-      repo: YOUR_GITHUB_USER/inventory-server
+      repo: basunimagdi-dot/inventory-server
       branch: main
       deploy_on_push: true
     environment_slug: node-js
