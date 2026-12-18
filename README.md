@@ -23,7 +23,36 @@
 
 الصلاحيات دي السيرفر هو اللي بيطبّقها، مش الشاشة بس.
 
-## التشغيل على DigitalOcean (App Platform)
+## التشغيل على Droplet فيه CloudPanel (الطريقة المستخدمة)
+
+السيرفر كله على الـ Droplet: البرنامج وقاعدة البيانات PostgreSQL. CloudPanel بيدير الدومين وشهادة HTTPS.
+
+1. **الدومين:** خلّي سجل **A** للدومين (أو subdomain زي `stock.example.com`) يشاور على IP الـ Droplet.
+2. **CloudPanel ← Add Site ← Create a Node.js Site:**
+   - Domain Name: الدومين
+   - Node.js Version: **22**
+   - App Port: **3000**
+   - Site User و Password: اختارهم واحفظهم.
+3. **ارفع الكود:** من CloudPanel ← الموقع ← **File Manager**، ادخل `htdocs/<الدومين>` وارفع `inventory-server-code.zip`.
+4. **DigitalOcean ← Droplet ← Access ← Launch Droplet Console** (بيفتح كـ root)، والصق الأمر ده بعد ما تغيّر `SITEUSER` و`DOMAIN`:
+   ```bash
+   apt-get install -y unzip && cd /home/SITEUSER/htdocs/DOMAIN && unzip -o inventory-server-code.zip && bash scripts/setup-cloudpanel.sh SITEUSER DOMAIN 3000
+   ```
+   هيسألك عن اسم دخول المدير، وكلمة السر (مش هتظهر وانت بتكتب)، ومفتاح Anthropic (اختياري، Enter للتخطي).
+   السكريبت بيركّب PostgreSQL، ويعمل قاعدة البيانات بكلمة سر عشوائية، ويشغّل البرنامج كخدمة بتشتغل لوحدها بعد أي إعادة تشغيل.
+5. **CloudPanel ← الموقع ← SSL/TLS ← New Let's Encrypt Certificate.**
+6. افتح `https://الدومين`، ادخل، واستورد ملف البيانات من شاشة الإعدادات، وضيف الموظفين.
+
+**تحديث البرنامج بعدين:** ارفع النسخة الجديدة من الـ zip وفكها مكان القديمة، وبعدين من الـ Console:
+```bash
+cd /home/SITEUSER/htdocs/DOMAIN && unzip -o inventory-server-code.zip && bash scripts/update-cloudpanel.sh SITEUSER DOMAIN
+```
+
+**لو حصلت مشكلة:** `journalctl -u inventory -n 50 --no-pager` بيوريك آخر رسائل البرنامج.
+
+**نسخ احتياطي:** فعّل **Backups** للـ Droplet من لوحة DigitalOcean (نسخة أسبوعية للسيرفر كله)، ونزّل نسخة بيانات من شاشة الإعدادات من وقت للتاني.
+
+## بديل: DigitalOcean App Platform
 
 1. **قاعدة البيانات:** من لوحة DigitalOcean: Databases ← Create ← PostgreSQL، المنطقة Frankfurt (FRA1)، اسمها `inventory-db`. الباقة الأساسية فيها نسخ احتياطي يومي.
 2. **التطبيق:** Apps ← Create App ← GitHub ← اختار المستودع ده، الفرع `main`.
