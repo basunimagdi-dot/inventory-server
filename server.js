@@ -379,6 +379,7 @@ app.use((err, req, res, next) => {
 });
 
 const port = Number(process.env.PORT) || 8080;
+const host = process.env.HOST || '0.0.0.0';
 await migrate();
 await ensureFirstAdmin();
-app.listen(port, () => console.log(`Listening on port ${port}`));
+app.listen(port, host, () => console.log(`Listening on ${host}:${port}`));

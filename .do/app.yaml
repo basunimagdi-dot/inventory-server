@@ -1,5 +1,4 @@
 # DigitalOcean App Platform spec (اختياري: تقدر تعمل نفس الحاجة من لوحة التحكم)
-# غيّر basunimagdi-dot/inventory-server لاسم المستودع بتاعك.
 # القيم السرية (ADMIN_PASSWORD و ANTHROPIC_API_KEY) اكتبها في لوحة التحكم، مش هنا.
 name: inventory
 region: fra
