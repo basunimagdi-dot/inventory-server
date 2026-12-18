@@ -55,6 +55,8 @@ curl -fsSL https://raw.githubusercontent.com/basunimagdi-dot/inventory-server/ma
 | `systemctl restart inventory` | إعادة تشغيل البرنامج |
 | `cd /opt/inventory/app && runuser -u inventory -- /opt/node22/bin/node --env-file=/opt/inventory/.env scripts/create-user.js admin "المدير" admin NEW-PASSWORD` | إرجاع كلمة سر المدير لو اتنسيت |
 
+**تشغيل قراية صور الجرد:** `bash /opt/inventory/app/scripts/set-api-key.sh` بيطلب مفتاح Anthropic (مخفي وانت بتكتبه)، ويتأكد منه، ويحفظه. ولإيقافها: نفس الأمر ومعاه `--remove`.
+
 الإعدادات (عنوان الموقع، قاعدة البيانات، مفتاح Anthropic) في `/opt/inventory/.env`. بعد تعديله: `systemctl restart inventory`.
 
 **نسخ احتياطي:** فعّل **Backups** للـ Droplet من لوحة DigitalOcean، ونزّل نسخة بيانات من شاشة الإعدادات من وقت للتاني.
