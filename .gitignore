@@ -3,3 +3,6 @@ node_modules/
 data-export/
 *.log
 inventory-server-code.zip
+
+# Data files never go in this public repository
+*.json.gz.enc
