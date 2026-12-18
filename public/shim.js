@@ -6,6 +6,7 @@
 
   // Account roles: each user sees only the companies he works in.
   document.documentElement.classList.add('role-' + ME.role);
+  if (ME.role !== 'admin') document.documentElement.classList.add('nocost');
   const ORGS = Array.isArray(ME.orgs) && ME.orgs.length ? ME.orgs : ['orki', 'gw'];
   try { if (!ORGS.includes(localStorage.getItem('org') || 'orki')) localStorage.setItem('org', ORGS[0]); } catch (e) {}
 
@@ -163,6 +164,7 @@
     .role-keeper [data-qa=costs],.role-keeper #nav a[href="#costs"],.role-keeper #nav a[href="#setup"],.role-keeper #moreGrid a[href="#costs"],.role-keeper #moreGrid a[href="#setup"]{display:none!important}
     .role-viewer #ceApply,.role-viewer [data-apply],.role-viewer #cardFix,.role-viewer #cardEd,.role-viewer #cardMv,.role-viewer #addItem,.role-viewer #toCosts,
     .role-viewer #qa,.role-viewer #scanBtn,.role-viewer #newCount,.role-viewer #ceSave,.role-viewer #ceDel{display:none!important}`;
+  css.textContent += '.nocost #toCosts,.nocost [data-qa=costs],.nocost #nav a[href="#costs"],.nocost #moreGrid a[href="#costs"],.nocost label.fl:has(input[name=cost]),.nocost #costKg{display:none!important}';
   css.textContent += ['orki', 'gw'].filter((o) => !ORGS.includes(o)).map((o) => '.orgs [data-org=' + o + ']{display:none!important}').join('');
   document.head.appendChild(css);
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', accountMenu); else accountMenu();

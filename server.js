@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { pool, migrate } from './lib/db.js';
-import { COLLECTIONS, ROLES, ROLE_NAMES, canRead, canReadCollection, writeRefusal, redact, orgsOf, mayUpload, mayReadPhotos } from './lib/rules.js';
+import { COLLECTIONS, ROLES, ROLE_NAMES, canRead, canReadCollection, writeRefusal, redact, protectHidden, orgsOf, mayUpload, mayReadPhotos } from './lib/rules.js';
 import {
   COOKIE, cookieOptions, createSession, endSession, userFromRequest, ensureFirstAdmin,
   hashPassword, checkPassword, passwordProblem, loginBlocked, loginFailed, loginOk,
@@ -219,6 +219,7 @@ app.post('/api/db/write', needUser, express.json({ limit: '2mb' }), wrap(async (
       if (!before) throw new HttpError(404, 'not_found', 'البيان ده مش موجود.');
       after = deepMerge(structuredClone(before), data);
     } else after = stripDeletes(data);
+    after = protectHidden(req.user, collection, before, after);
     const whOrg = await warehouseOrgs(client);
     if (collection === 'warehouses' && after) whOrg[id] = after.org || 'orki';
     const refusal = writeRefusal(req.user, collection, before, after, whOrg, id);
@@ -294,11 +295,6 @@ async function cleanScope(role, scope) {
     const { rows } = await pool.query("SELECT id FROM docs WHERE collection = 'warehouses' AND COALESCE(data->>'org','orki') = 'orki' AND id = ANY($1)", [ids]);
     if (!rows.length) throw new HttpError(400, 'invalid_argument', 'اختار مخزن واحد على الأقل لأمين المخزن.');
     return { warehouses: rows.map((r) => r.id) };
-  }
-  if (role === 'viewer') {
-    const orgs = (Array.isArray(s.orgs) ? s.orgs : []).filter((o) => o === 'orki' || o === 'gw');
-    if (!orgs.length) throw new HttpError(400, 'invalid_argument', 'اختار شركة واحدة على الأقل للمتابع.');
-    return { orgs };
   }
   return {};
 }
