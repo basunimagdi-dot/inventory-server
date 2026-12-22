@@ -40,6 +40,8 @@ dialog{border:0;border-radius:16px;padding:18px;width:min(420px,94vw);background
 .chips{display:flex;flex-wrap:wrap;gap:8px}.chips label{display:flex;align-items:center;gap:6px;background:var(--soft);border-radius:999px;padding:6px 12px;font-size:14px;font-weight:500;cursor:pointer}
 .chips input{width:auto;min-height:auto;margin:0;accent-color:#714B67}
 .u .scopetxt{color:var(--mut);font-size:12.5px;display:block}
+.lnk{display:block;direction:ltr;text-align:left;font-size:12.5px;color:var(--a);word-break:break-all;margin-top:4px;user-select:all}
+.u.off .lnk{color:var(--mut);text-decoration:line-through}
 dialog::backdrop{background:#0006}dialog form{display:grid;gap:12px}dialog .row{justify-content:end}
 </style>
 </head>
@@ -60,6 +62,19 @@ dialog::backdrop{background:#0006}dialog form{display:grid;gap:12px}dialog .row{
       <button class="p" type="submit">إضافة</button>
     </form>
     <p class="msg" id="uMsg" role="status"></p>
+  </section>
+
+  <section id="linksSec" hidden>
+    <h2>لينكات رفع الجرد</h2>
+    <p class="hint">لينك سري تبعته لأمين المخزن، يرفع منه صور ورق الجرد أو ملف Excel <b>من غير تسجيل دخول</b>. الصفحة اللي بتفتح منه مفيهاش أي أرصدة ولا أصناف. اللي يترفع بيستناك في شاشة الجرد تحت «جرد وصل من اللينك»، تعمل منه المسودة وتراجعها وتعتمدها. لو اللينك وصل لحد غلط، دوس «قفل» أو «لينك جديد».</p>
+    <div id="links"></div>
+    <h2 style="margin-top:18px">لينك جديد</h2>
+    <form id="newL" class="row">
+      <label for="nlLabel">اسم اللينك (اسم الموظف مثلاً)<input id="nlLabel" placeholder="هيثم" maxlength="60" required></label>
+      <div class="scope" style="flex-basis:100%"><b>المخازن اللي يرفع جردها</b><div class="chips" id="nlWh"></div></div>
+      <button class="p" type="submit">اعمل اللينك</button>
+    </form>
+    <p class="msg" id="lMsg" role="status"></p>
   </section>
 
   <section id="password">
@@ -91,6 +106,13 @@ dialog::backdrop{background:#0006}dialog form{display:grid;gap:12px}dialog .row{
   <div class="scope" id="permScope"></div>
   <p class="msg bad" id="permErr"></p>
   <div class="row"><button type="button" id="permX">إلغاء</button><button class="p" type="submit">حفظ</button></div>
+</form></dialog>
+<dialog id="lkDlg"><form method="dialog" id="lkF">
+  <h2>تعديل اللينك</h2>
+  <label for="lkLabel" style="display:grid;gap:4px;font-size:13px;font-weight:500">اسم اللينك<input id="lkLabel" maxlength="60" required></label>
+  <div class="scope"><b>المخازن اللي يرفع جردها</b><div class="chips" id="lkWh"></div></div>
+  <p class="msg bad" id="lkErr"></p>
+  <div class="row"><button type="button" id="lkX">إلغاء</button><button class="p" type="submit">حفظ</button></div>
 </form></dialog>
 <dialog id="pwDlg"><form method="dialog" id="pwDlgF">
   <h2 id="pwDlgT">كلمة سر جديدة</h2>
@@ -143,7 +165,7 @@ async function loadUsers() {
 }
 (async () => {
   me = await api('/api/me');
-  if (me.realRole === 'admin') { $('#usersSec').hidden = false; $('#backupSec').hidden = false; await loadUsers(); }
+  if (me.realRole === 'admin') { $('#usersSec').hidden = false; $('#backupSec').hidden = false; $('#linksSec').hidden = false; await loadUsers(); await loadLinks(); }
 })().catch((e) => say($('#pwMsg'), e.message));
 
 $('#users').addEventListener('click', async (e) => {
@@ -173,6 +195,64 @@ $('#pwF').addEventListener('submit', async (e) => {
   e.preventDefault(); const f = e.target;
   try { await api('/api/me/password', { current: f.current.value, next: f.next.value }); f.reset(); say($('#pwMsg'), 'كلمة السر اتغيّرت.', true); } catch (err) { say($('#pwMsg'), err.message); }
 });
+// ---------- upload links ----------
+let LINKS = [], LWH = [], lkFor = null;
+const linkUrl = (l) => location.origin + '/u/' + l.token;
+const whChips = (name, on) => LWH.length ? LWH.map((w) => `<label><input type="checkbox" name="${name}" value="${esc(w.id)}" ${on.has(w.id) ? 'checked' : ''}>${esc(w.name || w.id)}</label>`).join('') : '<span>مفيش مخازن لأوركيم لسه.</span>';
+const whNames = (ids) => ids.map((id) => (LWH.find((w) => w.id === id) || {}).name).filter(Boolean).join('، ');
+const when = (t) => t ? new Date(t).toLocaleString('en-GB', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : '';
+function waText(l) {
+  return `ده لينك رفع جرد ${whNames(l.whs)}:\n${linkUrl(l)}\n\nافتحه من الموبايل، صوّر ورق الجرد (كل صفحة لوحدها) أو ارفع ملف Excel، ودوس «ابعت الجرد». مش محتاج تسجيل دخول.\nاللينك ده ليك انت بس، متبعتهوش لحد.`;
+}
+async function loadLinks() {
+  const r = await api('/api/links'); LINKS = r.links; LWH = r.warehouses || [];
+  $('#nlWh').innerHTML = whChips('nlwh', new Set([...$('#nlWh').querySelectorAll('input:checked')].map((i) => i.value)));
+  $('#links').innerHTML = LINKS.length ? LINKS.map((l) => `<div class="u ${l.active ? '' : 'off'}"><div><b>${esc(l.label)}</b>${l.active ? '' : '<span class="tag off">مقفول</span>'}
+    <span class="scopetxt">المخازن: ${esc(whNames(l.whs) || '—')}</span>
+    <span class="scopetxt">${l.sent ? 'اتبعت منه ' + l.sent + ' جرد · آخر مرة ' + esc(when(l.last_used)) : 'لسه محدش بعت منه'}</span>
+    <span class="lnk">${esc(linkUrl(l))}</span></div>
+    <div class="acts">${l.active ? `<button type="button" class="p" data-copy="${esc(l.id)}">نسخ اللينك</button><button type="button" data-wa="${esc(l.id)}">ابعت واتساب</button>` : ''}
+      <button type="button" data-edit="${esc(l.id)}">تعديل</button>
+      <button type="button" data-rot="${esc(l.id)}">لينك جديد</button>
+      <button type="button" class="${l.active ? 'd' : ''}" data-lon="${esc(l.id)}" data-on="${l.active ? 0 : 1}">${l.active ? 'قفل' : 'فتح'}</button></div></div>`).join('')
+    : '<p class="hint">مفيش لينكات لسه. اعمل أول لينك تحت.</p>';
+}
+async function copyText(t) {
+  try { await navigator.clipboard.writeText(t); return true; } catch { prompt('انسخ اللينك:', t); return false; }
+}
+$('#links').addEventListener('click', async (e) => {
+  const b = e.target.closest('button'); if (!b) return;
+  const l = LINKS.find((x) => x.id === (b.dataset.copy || b.dataset.wa || b.dataset.edit || b.dataset.rot || b.dataset.lon)); if (!l) return;
+  const m = $('#lMsg');
+  try {
+    if (b.dataset.copy) { if (await copyText(linkUrl(l))) say(m, 'اللينك اتنسخ. ابعته لـ ' + l.label + '.', true); }
+    else if (b.dataset.wa) { window.open('https://wa.me/?text=' + encodeURIComponent(waText(l)), '_blank', 'noopener'); }
+    else if (b.dataset.edit) { lkFor = l; $('#lkLabel').value = l.label; $('#lkWh').innerHTML = whChips('lkwh', new Set(l.whs)); $('#lkErr').textContent = ''; $('#lkDlg').showModal(); }
+    else if (b.dataset.rot) {
+      if (!confirm('هيتعمل لينك جديد لـ «' + l.label + '»، واللينك القديم هيبطل يشتغل. تكمّل؟')) return;
+      await api('/api/links/' + l.id, { rotate: true, active: true }); await loadLinks(); say(m, 'اتعمل لينك جديد. ابعته لـ ' + l.label + '، والقديم بطّل يشتغل.', true);
+    } else if (b.dataset.lon) {
+      await api('/api/links/' + l.id, { active: b.dataset.on === '1' }); await loadLinks();
+      say(m, b.dataset.on === '1' ? 'اللينك اتفتح تاني.' : 'اللينك اتقفل، ومحدش هيقدر يرفع منه.', true);
+    }
+  } catch (err) { say(m, err.message); }
+});
+$('#lkX').addEventListener('click', () => $('#lkDlg').close());
+$('#lkF').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  try { await api('/api/links/' + lkFor.id, { label: $('#lkLabel').value, whs: [...$('#lkWh').querySelectorAll('input:checked')].map((i) => i.value) }); $('#lkDlg').close(); await loadLinks(); say($('#lMsg'), 'اتحفظ.', true); }
+  catch (err) { $('#lkErr').textContent = err.message; }
+});
+$('#newL').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  try {
+    const { id } = await api('/api/links', { label: $('#nlLabel').value, whs: [...$('#nlWh').querySelectorAll('input:checked')].map((i) => i.value) });
+    $('#nlLabel').value = ''; $('#nlWh').querySelectorAll('input').forEach((i) => { i.checked = false; });
+    await loadLinks(); say($('#lMsg'), 'اللينك اتعمل. دوس «نسخ اللينك» أو «ابعت واتساب» علشان تبعته.', true);
+    document.querySelector(`[data-copy="${id}"]`)?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  } catch (err) { say($('#lMsg'), err.message); }
+});
+
 $('#exp').addEventListener('click', () => { location.href = '/api/export'; });
 $('#imp').addEventListener('click', async () => {
   const file = $('#impFile').files[0], m = $('#bMsg');
@@ -182,7 +262,7 @@ $('#imp').addEventListener('click', async () => {
   if (replace && !confirm('ده هيمسح كل البيانات الحالية ويحط الملف مكانها. متأكد؟')) return;
   say(m, 'بيستورد…', true);
   try { const r = await api('/api/import', { collections: data.collections || data, assets: data.assets || [], replace });
-    const AR = { warehouses: 'مخازن', items: 'أصناف', moves: 'حركات', counts: 'جرود', invoices: 'فواتير بيع', purchases: 'فواتير شراء', parties: 'عملاء وموردين', payments: 'دفعات', pictures: 'صور' };
+    const AR = { warehouses: 'مخازن', items: 'أصناف', moves: 'حركات', counts: 'جرود', invoices: 'فواتير بيع', purchases: 'فواتير شراء', parties: 'عملاء وموردين', payments: 'دفعات', inbox: 'جرد من اللينك', pictures: 'صور' };
     say(m, 'اتستورد: ' + Object.entries(r.counts).map(([k, v]) => (AR[k] || k) + ' ' + v).join('، '), true); } catch (err) { say(m, err.message); }
 });
 </script>

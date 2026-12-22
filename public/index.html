@@ -125,6 +125,10 @@ h3{font-size:15px;margin:0 0 10px;font-weight:600}
 .cc{background:var(--card);border:1px solid var(--line);border-radius:6px;padding:12px 14px;text-align:start;display:grid;gap:2px;min-height:auto;box-shadow:var(--sh);font-weight:400;color:var(--txt)}
 .cc b{color:var(--ink)}.cc:hover{background:var(--card);border-color:var(--a)}
 .cc.draft{border-inline-start:4px solid var(--am)}
+.ibx{margin-bottom:14px}.ibx h3{grid-column:1/-1;margin:2px 0 0;font-size:15px;color:var(--ink);display:flex;align-items:center;gap:8px}
+.ibx h3 span{font-size:12px;border-radius:999px;padding:1px 9px;background:var(--a);color:#fff}
+.cc.ib{border-inline-start:4px solid var(--a)}.cc.ib .ibA{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}
+.ibF{display:grid;grid-template-columns:repeat(auto-fill,minmax(120px,1fr));gap:8px}.ibF a{display:grid;place-items:center;aspect-ratio:3/4;border-radius:10px;overflow:hidden;background:var(--soft);color:var(--ink);text-align:center;font-size:13px;padding:6px;text-decoration:none}.ibF img{width:100%;height:100%;object-fit:cover}
 .cnt{width:110px;text-align:end}
 .pos{color:var(--ok)}.neg{color:var(--r)}
 dialog{border:0;border-radius:8px;padding:0;width:min(560px,94vw);background:var(--card);color:var(--txt);box-shadow:0 16px 48px #0004}
@@ -379,6 +383,7 @@ body.athome .cp{display:none}
   <div class="tb"><button class="p ib grow" id="scanBtn"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 16V4M7 9l5-5 5 5"/><path d="M4 20h16"/></svg><span>رفع الجرد (Excel أو صور)</span></button>
     <details class="menu"><summary aria-label="إجراءات تانية" title="إجراءات تانية"><svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="19" cy="12" r="1.8"/></svg></summary><div class="mn"><button class="mi" id="newCount">جرد جديد بإدخال يدوي</button></div></details>
     <select id="cWh" hidden aria-label="المخزن"></select><button id="xlBtn" hidden>رفع ملف Excel</button></div>
+  <div class="cards ibx" id="inbox" hidden></div>
   <div class="cards" id="countCards"></div>
   <div id="countEd" hidden>
     <div class="bar"><h3 id="ceTitle" style="margin:0"></h3><span class="sp"></span>
@@ -474,6 +479,7 @@ body.athome .cp{display:none}
 <dialog id="askDlg"><form id="askForm"><h3 id="askT"></h3><p id="askB" style="margin:0"></p><div class="row"><button class="p" value="y">تأكيد</button><button type="button" data-close>إلغاء</button></div></form></dialog>
 <nav id="tabbar" aria-label="التنقل"></nav>
 <dialog id="revDlg" class="bs"><div><div class="grab"></div><div class="bar" style="margin:0"><h3 style="margin:0">مراجعة القراية مع Claude</h3><span class="sp"></span><button class="sm" data-close>إغلاق</button></div><div id="revBody"></div></div></dialog>
+<dialog id="ibDlg"><div><h3 id="ibT" style="margin-top:0">الملفات</h3><div class="ibF" id="ibF"></div><div class="row" style="justify-content:end;margin-top:12px"><button type="button" data-close>قفل</button></div></div></dialog>
 <dialog id="scanDlg"><form id="scanForm"><h3>رفع الجرد</h3>
   <p class="hint" id="scanHint">اختار المخزن، وبعدين ارفع <b>ملف Excel</b> أو <b>صور ورق الجرد</b>. البرنامج هيطابق الأصناف ويوريك في شاشة واحدة اللي محتاج رأيك بس.</p>
   <div class="f2"><label class="fl">المخزن<select name="wh" required></select></label><label class="fl">تاريخ الجرد<input name="date" type="date"></label></div>
@@ -517,6 +523,7 @@ const pkgTxt=i=>{const z=num(i.pkgSize),t=total(i);if(!(z>0))return '';const ful
 const unitTxt=i=>(i.unit||'')+(num(i.pkgSize)>0?' '+fmt(num(i.pkgSize))+' '+szU(i):'');
 const ORGS={orki:'مصنع أوركيم – السادات',gw:'جولدن ويف'};
 const KIND={open:'رصيد أول المدة',in:'وارد',out:'صادر',tr:'تحويل',adj:'تسوية جرد',sale:'بيع'};
+let inbox=[],scanInbox=null,ibSeen=null;
 let db=null,dl=null,whs=[],items=[],moves=[],counts=[],curCount=null,cardRows=[],cardItem=null,allWhs=[],allItems=[],invoices=[];
 let org='orki';try{org=localStorage.getItem('org')==='gw'?'gw':'orki'}catch{}
 const orgOf=x=>x.org||'orki';
@@ -570,7 +577,7 @@ function renderAll(){
   $('#suppOpts').innerHTML=parties.filter(p=>p.kind==='supp').map(p=>`<option value="${esc(p.name)}">`).join('');
   $('#itemOpts').innerHTML=items.map(i=>`<option value="${esc(label(i))}">`).join('');
   keepSel($('[name=wh]'),whOpts());keepSel($('[name=to]'),whOpts());keepSel($('#cWh'),whOpts());
-  renderStock();if(!$('#v-costs').hidden)renderCosts();renderLog();renderWhs();renderCounts();moveHint();renderGW();renderHome();if($('#hQ').value)renderHS();
+  renderStock();if(!$('#v-costs').hidden)renderCosts();renderLog();renderWhs();renderCounts();renderInbox();moveHint();renderGW();renderHome();if($('#hQ').value)renderHS();
   if(!$('#v-reports').hidden&&$('#rType').value!=='period')renderReport();
 }
 const label=i=>(i.code?i.code+' — ':'')+i.name+(i.size?' ('+i.size+')':'');
@@ -1175,6 +1182,7 @@ function renderHome(){renderHero();renderMix();
     for(const v of invoices.slice(0,6))R.push(`<a class="li" href="#sales"><span class="grow"><b>فاتورة ${esc(v.no)} · ${esc(v.partyName||v.cust)}</b><small>${esc(dTxt(v.date))}${v.status==='void'?' · ملغاة':''}</small></span><span class="n">${money(v.total)}</span></a>`)}
   else{
     for(const m of window.__mv.filter(inOrg).slice(0,6))R.push(`<div class="li"><span class="grow"><b>${esc(m.name)}</b><small>${esc(dTxt(m.date))} · ${esc(whName(m.wh))}</small></span><span class="n">${fmt(m.qty)}</span></div>`)}
+  {const ib=orgInbox();if(ib.length)A.unshift(`<a class="li" href="#count">${SV(IC.count).replace('<svg','<svg width="22" height="22"')}<span class="grow"><b>جرد وصل من اللينك</b><small>${esc([...new Set(ib.map(x=>whName(x.wh)))].join('، '))} · مستني تعمل منه مسودة</small></span><span class="badge" style="background:var(--a);color:#fff">${fmt(ib.length)}</span></a>`)}
   for(const i of items.filter(isLow).slice(0,4))A.push(`<button class="li" data-card="${esc(i.id)}">${SV(IC.box).replace('<svg','<svg width="22" height="22"')}<span class="grow"><b>${esc(i.name)}</b><small>تحت الحد الأدنى</small></span><span class="n neg">${fmt(total(i))} ${esc(i.unit||'')}</span></button>`);
   $('#attn').innerHTML=A.join('');$('#attnP').hidden=!A.length;renderWeek();
   $('#recentT').firstChild.textContent=org==='gw'?'آخر فواتير البيع':'آخر الحركات';$('#recentL').href=org==='gw'?'#sales':'#stock';
@@ -1226,14 +1234,34 @@ let sampleFn=null,assetsNs=null,scanCtl=null,scanFiles=[];
 (async()=>{try{sampleFn=await claude.use('sample')}catch{sampleFn=null}try{assetsNs=await claude.use('assets')}catch{assetsNs=null}
   let ok=false;try{ok=!!(sampleFn&&(await sampleFn.limits()).images)}catch{}document.querySelectorAll('[data-scan]').forEach(b=>b.hidden=!ok);scanOK=ok;renderHome()})();
 let scanOK=false;
-function openScan(w){if(!db){toast('قاعدة البيانات مش متاحة دلوقتي');return}
+const orgInbox=()=>inbox.filter(x=>x.status==='new'&&inOrg(x)).sort((a,b)=>num(a.at)-num(b.at));
+const ibWhen=t=>{const d=new Date(num(t));return d.toDateString()===new Date().toDateString()?'النهارده '+d.toLocaleTimeString('en-GB',{hour:'2-digit',minute:'2-digit'}):dTxt(d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0'))};
+const ibKind=x=>{const f=x.files||[];const n=f.length;return f.some(v=>!/^image\//.test(v.mime||''))?'ملف Excel':n===1?'صورة واحدة':n===2?'صورتين':fmt(n)+(n<=10?' صور':' صورة')};
+function renderInbox(){const B=$('#inbox'),L=orgInbox();B.hidden=!L.length;if(!L.length){B.innerHTML='';return}
+  B.innerHTML=`<h3>جرد وصل من اللينك <span>${fmt(L.length)}</span></h3>`+L.map(x=>`<div class="cc ib"><b>${esc(whName(x.wh))}</b><span>جرد ${esc(dTxt(x.date))} · من ${esc(x.by||x.linkLabel||'')}</span><span class="mut">${ibKind(x)} · وصل ${esc(ibWhen(x.at))}</span>${x.note?`<span class="mut">«${esc(x.note)}»</span>`:''}
+    <div class="ibA"><button class="p" data-ibgo="${esc(x.id)}">اعمل المسودة</button><button data-ibsee="${esc(x.id)}">شوف الملفات</button><button data-ibx="${esc(x.id)}">شيله</button></div></div>`).join('')}
+function noteInbox(list){const nw=list.filter(x=>x.status==='new');if(ibSeen){const f=nw.filter(x=>!ibSeen.has(x.id)&&inOrg(x));if(f.length)toast('وصل جرد جديد من اللينك: '+[...new Set(f.map(x=>whName(x.wh)))].join('، '))}ibSeen=new Set(nw.map(x=>x.id))}
+function doneInbox(cid){const id=scanInbox;scanInbox=null;if(!id||!db)return;const me=window.__ME||{};db.collection('inbox').doc(id).update({status:'done',count:cid,doneBy:me.name||me.username||'',doneAt:Date.now()}).catch(()=>{})}
+async function openInbox(id){const x=inbox.find(v=>v.id===id);if(!x)return;if(!whs.some(w=>w.id===x.wh)){toast('المخزن ده مش ظاهر عندك');return}
+  toast('بيحمّل الملفات…');
+  let fs;try{fs=await Promise.all((x.files||[]).map(async f=>{const r=await fetch('/_blob/'+encodeURIComponent(f.id),{credentials:'same-origin'});if(!r.ok)throw new Error('blob');const b=await r.blob();const fl=new File([b],f.name||'ملف',{type:f.mime||b.type});fl._aid=f.id;return fl}))}
+  catch{toast('مقدرتش أحمّل الملفات. جرّب تاني.');return}
+  openScan(x.wh);scanInbox=id;scanFiles=fs;showThumbs();if(x.date)$('#scanForm').elements.date.value=x.date;
+  $('#scanMsg').textContent=`الملفات دي وصلت من اللينك من «${x.by||x.linkLabel||''}». راجع المخزن والتاريخ، ودوس «اعمل مسودة الجرد».`}
+$('#inbox').addEventListener('click',async e=>{const g=e.target.closest('[data-ibgo]'),v=e.target.closest('[data-ibsee]'),k=e.target.closest('[data-ibx]');
+  if(g){openInbox(g.dataset.ibgo);return}
+  if(v){const x=inbox.find(y=>y.id===v.dataset.ibsee);if(!x)return;$('#ibT').textContent=whName(x.wh)+' · '+dTxt(x.date)+' · من '+(x.by||'');
+    $('#ibF').innerHTML=(x.files||[]).map((f,i)=>/^image\//.test(f.mime||'')?`<a href="/_blob/${encodeURIComponent(f.id)}" target="_blank" rel="noopener"><img src="/_blob/${encodeURIComponent(f.id)}" alt="صفحة ${i+1}" loading="lazy"></a>`:`<a href="/_blob/${encodeURIComponent(f.id)}" download="${esc(f.name||'جرد.xlsx')}">⬇ ${esc(f.name||'ملف')}</a>`).join('');$('#ibDlg').showModal();return}
+  if(k){if(!confirm('تشيل الجرد ده من القايمة من غير ما تعمل منه مسودة؟'))return;const me=window.__ME||{};
+    try{await db.collection('inbox').doc(k.dataset.ibx).update({status:'dismissed',doneBy:me.name||me.username||'',doneAt:Date.now()});toast('اتشال')}catch(err){toast(err?.message||'مقدرتش أشيله')}}});
+function openScan(w){if(!db){toast('قاعدة البيانات مش متاحة دلوقتي');return}scanInbox=null;
   const f=$('#scanForm');keepSel(f.elements.wh,whOpts());if(typeof w==='string'&&whs.some(x=>x.id===w))f.elements.wh.value=w;f.elements.date.value=today();scanFiles=[];f.elements.files.value='';
   $('#scanThumbs').innerHTML='';$('#scanMsg').textContent='';$('#scanGo').disabled=false;$('#scanStop').hidden=true;$('#scanDlg').showModal()}
 $('#scanForm').elements.files.addEventListener('change',e=>{scanFiles=[...scanFiles,...e.target.files];e.target.value='';showThumbs()});
 function showThumbs(){$('#scanThumbs').innerHTML='';scanFiles.forEach((f,ix)=>{const d=document.createElement('div');d.className='th';let im;if(isSheet(f)){im=document.createElement('span');im.className='xchip';im.textContent=''+f.name}else{im=document.createElement('img');im.src=URL.createObjectURL(f);im.alt='صفحة '+(ix+1)}const x=document.createElement('button');x.type='button';x.className='sm dz';x.textContent='×';x.ariaLabel='شيل الصورة';x.onclick=()=>{scanFiles.splice(ix,1);showThumbs()};d.append(im,x);$('#scanThumbs').append(d)});
   const ns=scanFiles.filter(isSheet).length,ni=scanFiles.length-ns;$('#scanMsg').textContent=[ns?'ملف Excel جاهز':'',ni?fmt(ni)+' صورة جاهزة':''].filter(Boolean).join(' · ')}
 $('#scanStop').addEventListener('click',()=>scanCtl?.abort());
-$('#scanDlg').addEventListener('close',()=>scanCtl?.abort());
+$('#scanDlg').addEventListener('close',()=>{scanCtl?.abort();scanInbox=null});
 function scanPrompt(whn,list){return `You are reading photos of a HANDWRITTEN weekly stocktake sheet from an Egyptian factory warehouse ("${whn}"). The sheet is in Arabic; digits may be Arabic-Indic (٠١٢٣٤٥٦٧٨٩) or Western.
 
 The warehouse's known items (id | code | name | unit | package size):
@@ -1264,7 +1292,7 @@ $('#scanForm').addEventListener('submit',async e=>{e.preventDefault();const f=e.
   const big=scanFiles.find(x=>x.size>lim.maxInputBytes);if(big){msg.textContent='صورة «'+big.name+'» كبيرة قوي، صوّرها تاني بجودة أقل.';return}
   scanCtl=new AbortController();const sig=scanCtl.signal;$('#scanGo').disabled=true;$('#scanStop').hidden=false;
   try{const photos=[];
-    if(assetsNs){msg.textContent='بيرفع الصور…';for(const x of scanFiles){try{const a=await assetsNs.upload(x);photos.push(a.id)}catch{}}}
+    if(assetsNs){msg.textContent='بيرفع الصور…';for(const x of scanFiles){if(x._aid){photos.push(x._aid);continue}try{const a=await assetsNs.upload(x);photos.push(a.id)}catch{}}}
     const list=items.filter(i=>inCat(i,w)).map(i=>`${i.id} | ${i.code||''} | ${i.name} | ${i.unit||''} | ${i.size||''}`).join('\n'),out=[];let date=null;
     for(let k=0;k<scanFiles.length;k+=lim.maxCount){const ch=scanFiles.slice(k,k+lim.maxCount);
       msg.textContent=`Claude بيقرا ${scanFiles.length>lim.maxCount?'الصور '+(k+1)+'–'+(k+ch.length)+' من '+scanFiles.length:'الصور'}… ده بياخد من دقيقة لـ 3 دقايق، سيب الصفحة مفتوحة.`;
@@ -1280,7 +1308,7 @@ $('#scanForm').addEventListener('submit',async e=>{e.preventDefault();const f=e.
       if(String(l.written||'').trim()&&String(l.written).trim()!==i.name)fl.push('مكتوب في الورق: «'+String(l.written).trim().slice(0,60)+'»');
       if(fl.length&&(l.sure===false||fl.some(x=>x.startsWith('الوحدة'))))flags[i.id]=fl.join(' · ');}
     const d=f.elements.date.value||date||today();
-    const ref=await db.collection('counts').add({wh:w,date:d,status:'draft',lines,flags,alts,extra,photos,note:'من الصور · قراية Claude',at:Date.now()});
+    const ref=await db.collection('counts').add({wh:w,date:d,status:'draft',lines,flags,alts,extra,photos,note:'من الصور · قراية Claude'+(scanInbox?' · وصل من اللينك':''),at:Date.now()});doneInbox(ref.id);
     $('#scanDlg').close();location.hash='count';
     curCount={id:ref.id,wh:w,date:d,status:'draft',lines,flags,alts,extra,photos};ceVals={...lines};ceRev={};$('#countEd').hidden=false;renderCE();
     toast(`اتقرا ${fmt(Object.keys(lines).length)} صنف${Object.keys(flags).length?' · '+fmt(Object.keys(flags).length)+' محتاجين مراجعتك':''}${extra.length?' · '+fmt(extra.length)+' مش لاقيهم':''}`);
@@ -1476,7 +1504,7 @@ async function xlImport(x,w,dIn,msg,go,dlg){
       if(unit&&i.unit&&!unit.includes(i.unit)&&!i.unit.includes(unit)&&!(unit==='عدد'&&i.size))fl.push('الوحدة في الملف «'+unit+'» والصنف متسجل بـ«'+i.unit+'»');if(fl.length)flags[i.id]=fl.join(' · ')}
     if(!Object.keys(lines).length&&!extra.length){msg.textContent='مفيش أرقام في الملف. اتأكد إن عمود الكمية مش فاضي.';return}
     const d=dIn||today();
-    const ref=await db.collection('counts').add({wh:w,date:d,status:'draft',lines,flags,alts:{},extra,photos:[],note:'من ملف Excel · '+x.name.slice(0,60),at:Date.now()});
+    const ref=await db.collection('counts').add({wh:w,date:d,status:'draft',lines,flags,alts:{},extra,photos:[],note:'من ملف Excel · '+x.name.slice(0,60)+(scanInbox?' · وصل من اللينك':''),at:Date.now()});doneInbox(ref.id);
     dlg.close();location.hash='count';
     curCount={id:ref.id,wh:w,date:d,status:'draft',lines,flags,alts:{},extra,photos:[],note:'من ملف Excel · '+x.name.slice(0,60)};ceVals={...lines};ceRev={};$('#countEd').hidden=false;renderCE();
     toast(`اتقرا ${fmt(Object.keys(lines).length)} صنف${Object.keys(flags).length?' · '+fmt(Object.keys(flags).length)+' محتاجين مراجعتك':''}${extra.length?' · '+fmt(extra.length)+' مش لاقيهم':''}`);
@@ -1568,6 +1596,7 @@ window.__mv=[];applyOrg();
   const sub=(c,f)=>db.collection(c).orderBy('at','desc').limit(1000).onSnapshot(s=>{f(s.docs.map(d=>({...d.data(),id:d.id})));renderAll()},()=>{});
   sub('invoices',x=>invoices=x.sort((a,b)=>String(b.date).localeCompare(a.date)||num(b.at)-num(a.at)));sub('purchases',x=>purchases=x.sort((a,b)=>String(b.date).localeCompare(a.date)||num(b.at)-num(a.at)));
   sub('payments',x=>payments=x);sub('parties',x=>parties=x.filter(p=>orgOf(p)==='gw'));
+  db.collection('inbox').orderBy('at','desc').limit(200).onSnapshot(s=>{inbox=s.docs.map(d=>({...d.data(),id:d.id}));noteInbox(inbox);renderAll()},()=>{});
   db.collection('counts').orderBy('date','desc').limit(24).onSnapshot(s=>{counts=s.docs.map(d=>({...d.data(),id:d.id}));renderAll()},()=>{});
   renderAll();
 })();

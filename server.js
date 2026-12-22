@@ -286,6 +286,120 @@ app.post('/api/sample', needUser, express.json({ limit: '40mb' }), wrap(async (r
   }
 }));
 
+// ---------- upload links: warehouse staff send a stocktake without signing in ----------
+// The owner makes a secret link for one or more warehouses. Whoever opens it sees only a small
+// upload page (no balances, no items). What they send waits in the stocktake screen as «جرد وصل
+// من اللينك» until the owner or the warehouse manager turns it into a draft.
+const LINK_MIMES = /^(image\/(jpeg|png|webp|heic|heif|gif)|application\/vnd\.openxmlformats-officedocument\.spreadsheetml\.sheet|text\/csv)$/;
+const TOKEN_RE = /^[A-Za-z0-9_-]{20,64}$/;
+const LINK_CLOSED = 'اللينك ده مقفول أو اتغيّر. اطلب لينك جديد من المدير.';
+const newToken = () => crypto.randomBytes(18).toString('base64url');
+const clean = (v, n) => String(v ?? '').replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, n);
+const hits = new Map();
+function tooMany(key, max, ms, amount = 1) {
+  const now = Date.now(), h = hits.get(key);
+  if (!h || now - h[1] > ms) { hits.set(key, [amount, now]); return amount > max; }
+  return (h[0] += amount) > max;
+}
+setInterval(() => { const now = Date.now(); for (const [k, h] of hits) if (now - h[1] > 86400e3) hits.delete(k); }, 600e3).unref();
+// Files uploaded through a link but never sent are removed after a day.
+const CLEAN_LINK_FILES = `DELETE FROM assets a WHERE a.created_by LIKE 'link:%' AND a.created_at < now() - interval '1 day'
+  AND NOT EXISTS (SELECT 1 FROM docs d WHERE d.collection = 'inbox' AND d.data->'files' @> jsonb_build_array(jsonb_build_object('id', a.id)))
+  AND NOT EXISTS (SELECT 1 FROM docs c WHERE c.collection = 'counts' AND c.data->'photos' ? a.id)`;
+setInterval(() => pool.query(CLEAN_LINK_FILES).catch((e) => console.error('link files cleanup:', e.message)), 3600e3).unref();
+
+async function linkFor(req) {
+  if (tooMany('ip:' + req.ip, 400, 600e3)) throw new HttpError(429, 'rate_limited', 'طلبات كتير. استنى شوية وجرّب تاني.');
+  const t = String(req.params.token || '');
+  if (!TOKEN_RE.test(t)) throw new HttpError(404, 'closed', LINK_CLOSED);
+  const { rows } = await pool.query('SELECT id, label, whs FROM upload_links WHERE token = $1 AND active', [t]);
+  if (!rows[0]) throw new HttpError(404, 'closed', LINK_CLOSED);
+  return rows[0];
+}
+async function orkimWarehouses() {
+  const { rows } = await pool.query("SELECT id, data->>'name' AS name, data->>'org' AS org, data->'order' AS ord FROM docs WHERE collection = 'warehouses'");
+  return rows.filter((r) => (r.org || 'orki') === 'orki').sort((a, b) => (Number(a.ord) || 0) - (Number(b.ord) || 0));
+}
+
+app.get('/u/:token', (req, res) => res.set({ 'Cache-Control': 'no-cache', 'Referrer-Policy': 'no-referrer' }).sendFile(pub('upload.html')));
+app.get('/api/u/:token', wrap(async (req, res) => {
+  const l = await linkFor(req);
+  const names = Object.fromEntries((await orkimWarehouses()).map((w) => [w.id, w.name]));
+  res.set('Cache-Control', 'no-store').json({ label: l.label, whs: l.whs.filter((w) => names[w]).map((w) => ({ id: w, name: names[w] })) });
+}));
+app.post('/api/u/:token/file', express.raw({ type: () => true, limit: '15mb' }), wrap(async (req, res) => {
+  const l = await linkFor(req);
+  if (tooMany('lf:' + l.id, 150, 3600e3)) throw new HttpError(429, 'rate_limited', 'اترفع ملفات كتير الساعة دي. جرّب كمان شوية.');
+  if (tooMany('lb:' + l.id, 400 * 1048576, 86400e3, req.body?.length || 0)) throw new HttpError(429, 'rate_limited', 'اترفع ملفات كتير النهارده من اللينك ده. كلّم المدير.');
+  const mime = String(req.get('Content-Type') || '').split(';')[0].trim().toLowerCase();
+  if (!LINK_MIMES.test(mime) || !req.body?.length) throw new HttpError(400, 'invalid_argument', 'الملف لازم يبقى صورة أو ملف Excel.');
+  let name = ''; try { name = decodeURIComponent(req.get('X-Name') || ''); } catch { name = ''; }
+  const id = newId();
+  await pool.query('INSERT INTO assets (id, mime, bytes, created_by, name) VALUES ($1,$2,$3,$4,$5)', [id, mime, req.body, 'link:' + l.id, clean(name, 120) || 'ملف']);
+  res.json({ id });
+}));
+app.post('/api/u/:token/send', express.json({ limit: '20kb' }), wrap(async (req, res) => {
+  const l = await linkFor(req);
+  if (tooMany('ls:' + l.id, 40, 3600e3)) throw new HttpError(429, 'rate_limited', 'اتبعت جرد كتير الساعة دي. جرّب كمان شوية.');
+  const { wh, date, by, note, files } = req.body || {};
+  if (typeof wh !== 'string' || !l.whs.includes(wh)) throw new HttpError(400, 'invalid_argument', 'اختار المخزن.');
+  const ids = Array.isArray(files) ? [...new Set(files)] : [];
+  if (!ids.length || ids.length > 40 || !ids.every((f) => typeof f === 'string' && ID_RE.test(f))) throw new HttpError(400, 'invalid_argument', 'ارفع صور الجرد أو ملف Excel الأول.');
+  const { rows } = await pool.query(
+    "SELECT id, mime, name, length(bytes) AS size FROM assets WHERE id = ANY($1) AND created_by = $2 AND created_at > now() - interval '1 day'",
+    [ids, 'link:' + l.id]);
+  if (rows.length !== ids.length) throw new HttpError(400, 'invalid_argument', 'فيه ملف مترفعش كويس. ابعت تاني.');
+  const byId = Object.fromEntries(rows.map((r) => [r.id, r]));
+  const doc = {
+    wh, date: /^\d{4}-\d{2}-\d{2}$/.test(String(date)) ? date : new Date().toISOString().slice(0, 10),
+    by: clean(by, 60) || l.label, note: clean(note, 300),
+    files: ids.map((id) => ({ id, name: byId[id].name || '', mime: byId[id].mime, size: Number(byId[id].size) })),
+    status: 'new', link: l.id, linkLabel: l.label, at: Date.now(),
+  };
+  const id = newId(), who = 'link:' + l.label;
+  await pool.query('INSERT INTO docs (collection, id, data, updated_at, updated_by) VALUES ($1,$2,$3, now(), $4)', ['inbox', id, doc, who]);
+  await pool.query('INSERT INTO audit (username, collection, doc_id, op) VALUES ($1,$2,$3,$4)', [who, 'inbox', id, 'add']);
+  await pool.query('UPDATE upload_links SET last_used = now() WHERE id = $1', [l.id]);
+  broadcast('inbox');
+  res.json({ ok: true });
+}));
+
+// The owner manages the links from the users page.
+async function linkWarehouses(v) {
+  const ok = new Set((await orkimWarehouses()).map((w) => w.id));
+  return Array.isArray(v) ? [...new Set(v.filter((w) => typeof w === 'string' && ok.has(w)))] : [];
+}
+app.get('/api/links', needAdmin, wrap(async (req, res) => {
+  const { rows } = await pool.query(`SELECT l.id, l.token, l.label, l.whs, l.active, l.created_at, l.last_used,
+      (SELECT count(*) FROM docs d WHERE d.collection = 'inbox' AND d.data->>'link' = l.id)::int AS sent
+    FROM upload_links l ORDER BY l.created_at`);
+  res.json({ links: rows, warehouses: (await orkimWarehouses()).map((w) => ({ id: w.id, name: w.name })) });
+}));
+app.post('/api/links', needAdmin, express.json({ limit: '10kb' }), wrap(async (req, res) => {
+  if (req.user.previewing) throw new HttpError(403, 'permission_denied', PREVIEW_REFUSAL);
+  const label = clean(req.body?.label, 60);
+  if (!label) throw new HttpError(400, 'invalid_argument', 'اكتب اسم للينك، زي اسم أمين المخزن.');
+  const whs = await linkWarehouses(req.body?.whs);
+  if (!whs.length) throw new HttpError(400, 'invalid_argument', 'اختار مخزن واحد على الأقل.');
+  const id = newId();
+  await pool.query('INSERT INTO upload_links (id, token, label, whs, created_by) VALUES ($1,$2,$3,$4,$5)', [id, newToken(), label, JSON.stringify(whs), req.user.username]);
+  res.json({ id });
+}));
+app.post('/api/links/:id', needAdmin, express.json({ limit: '10kb' }), wrap(async (req, res) => {
+  if (req.user.previewing) throw new HttpError(403, 'permission_denied', PREVIEW_REFUSAL);
+  checkId(req.params.id);
+  const b = req.body || {}, sets = [], vals = [];
+  if ('label' in b) { const v = clean(b.label, 60); if (!v) throw new HttpError(400, 'invalid_argument', 'اكتب اسم للينك.'); vals.push(v); sets.push(`label = $${vals.length}`); }
+  if ('whs' in b) { const v = await linkWarehouses(b.whs); if (!v.length) throw new HttpError(400, 'invalid_argument', 'اختار مخزن واحد على الأقل.'); vals.push(JSON.stringify(v)); sets.push(`whs = $${vals.length}`); }
+  if ('active' in b) { vals.push(!!b.active); sets.push(`active = $${vals.length}`); }
+  if (b.rotate) { vals.push(newToken()); sets.push(`token = $${vals.length}`); }
+  if (!sets.length) throw new HttpError(400, 'invalid_argument', 'مفيش تعديل.');
+  vals.push(req.params.id);
+  const { rowCount } = await pool.query(`UPDATE upload_links SET ${sets.join(', ')} WHERE id = $${vals.length}`, vals);
+  if (!rowCount) throw new HttpError(404, 'not_found', 'اللينك ده مش موجود.');
+  res.json({ ok: true });
+}));
+
 // ---------- preview: the general manager sees the app as someone else ----------
 app.post('/api/preview', needAdmin, express.json({ limit: '10kb' }), wrap(async (req, res) => {
   const { userId, role } = req.body || {};
