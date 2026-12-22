@@ -234,7 +234,25 @@
     b.addEventListener('click', openPreviewPicker);
     ref.after(b);
   }
-  const boot = () => { accountMenu(); previewBanner(); previewButton(); };
+  // Direct link for warehouse staff: https://.../#upload opens the stocktake upload right away.
+  function uploadLink() {
+    if (location.hash !== '#upload') return;
+    let tries = 0;
+    const t = setInterval(() => {
+      tries++;
+      // The app copies its warehouse list into the stocktake screen's selector (#cWh).
+      const sel = document.getElementById('cWh');
+      const opts = sel ? [...sel.options].filter((o) => o.value) : [];
+      if ((typeof openScan === 'function' && opts.length) || tries > 40) {
+        clearInterval(t);
+        if (typeof openScan !== 'function') return;
+        const mine = opts.length === 1 ? opts[0].value : undefined;
+        location.hash = 'count';
+        setTimeout(() => openScan(mine), 150);
+      }
+    }, 250);
+  }
+  const boot = () => { accountMenu(); previewBanner(); previewButton(); uploadLink(); };
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot); else boot();
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
 })();

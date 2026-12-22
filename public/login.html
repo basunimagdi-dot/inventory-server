@@ -53,7 +53,7 @@ document.getElementById('f').addEventListener('submit', async (e) => {
     const r = await fetch('/api/login', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-App': '1' },
       body: JSON.stringify({ username: e.target.username.value, password: e.target.password.value }) });
     const body = await r.json().catch(() => ({}));
-    if (r.ok) { location.href = '/'; return; }
+    if (r.ok) { location.href = '/' + location.hash; return; }
     err.textContent = body.message || 'تعذّر الدخول، جرّب تاني.';
   } catch { err.textContent = 'مفيش اتصال بالسيرفر.'; }
   b.disabled = false;
