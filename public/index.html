@@ -1535,8 +1535,8 @@ function xlsxBook(rows,widths,hidden){const X=v=>String(v).replace(/&/g,'&amp;')
 $('#tplBtn').addEventListener('click',async()=>{const w=$('#scanForm').elements.wh.value;if(!w){toast('اختار المخزن الأول');return}if(!dl){toast('التنزيل مش متاح');return}
   const rs=items.filter(i=>inCat(i,w)).sort((a,b)=>xNorm(a.name).localeCompare(xNorm(b.name),'ar',{numeric:true})||String(a.size||'').localeCompare(String(b.size||''),'ar',{numeric:true}));
   if(!rs.length){toast('مفيش أصناف في المخزن ده لسه');return}
-  // raw materials: no package size; packs, cartons and stickers: no unit (same rule as the link template on the server)
-  const raw=org==='orki'&&(w==='raw'||/خام/.test(whName(w))),pk=org==='orki'&&(['pack','carton','sticker'].includes(w)||/عبو|كرتون|كراتين|ستيكر|استيكر/.test(whName(w)));
+  // raw materials: no package size; packs, cartons, stickers and bags: no unit (same rule as the link template on the server)
+  const raw=org==='orki'&&(w==='raw'||/خام/.test(whName(w))),pk=org==='orki'&&(['pack','carton','sticker'].includes(w)||/عبو|كرتون|كراتين|ستيكر|استيكر|شكاير|شكائر|أكياس|اكياس/.test(whName(w)));
   const cols=[['اسم الصنف',34,i=>i.name],!raw&&['حجم العبوة',16,i=>i.size||(num(i.pkgSize)>0?fmt(num(i.pkgSize))+' '+szU(i):'')],['العدد',12,()=>''],!pk&&['الوحدة',12,i=>i.unit||''],['الكود',12,i=>i.code||''],['المعرف',24,i=>i.id]].filter(Boolean);
   const nw='↓ أصناف جديدة مش موجودة فوق: اكتب اسم الصنف'+(raw?'':' والحجم')+' والعدد'+(pk?'':' والوحدة')+' في الصفوف اللي تحت';
   const data=xlsxBook([cols.map(c=>c[0]),...rs.map(i=>cols.map(c=>c[2](i))),[],[nw]],cols.map(c=>c[1]),[cols.length-1]);
