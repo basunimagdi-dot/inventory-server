@@ -14,6 +14,7 @@ import {
 } from './lib/auth.js';
 import { readImages, sampleEnabled, IMAGE_LIMITS } from './lib/sample.js';
 import { stocktakeTemplate, templateColumns } from './lib/xlsx.js';
+import { fillCodes } from './lib/codes.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const pub = (f) => path.join(here, 'public', f);
@@ -409,6 +410,37 @@ app.post('/api/links/:id', needAdmin, express.json({ limit: '10kb' }), wrap(asyn
   const { rowCount } = await pool.query(`UPDATE upload_links SET ${sets.join(', ')} WHERE id = $${vals.length}`, vals);
   if (!rowCount) throw new HttpError(404, 'not_found', 'اللينك ده مش موجود.');
   res.json({ ok: true });
+}));
+
+// ---------- codes for Orkim items that have none (one press, one transaction) ----------
+app.post('/api/items/fill-codes', needUser, wrap(async (req, res) => {
+  if (req.user.previewing) throw new HttpError(403, 'permission_denied', PREVIEW_REFUSAL);
+  if (!['admin', 'wh_manager'].includes(req.user.role)) throw new HttpError(403, 'permission_denied', 'مش مسموح.');
+  const whsList = await orkimWarehouses();
+  const client = await pool.connect();
+  let given = [];
+  try {
+    await client.query('BEGIN');
+    const { rows } = await client.query("SELECT id, data FROM docs WHERE collection = 'items' FOR UPDATE");
+    const ids = new Set(whsList.map((w) => w.id));
+    const all = rows.map((r) => ({ id: r.id, code: r.data.code, name: r.data.name, size: r.data.size,
+      type: (r.data.org || 'orki') === 'orki' && ids.has(r.data.type) ? r.data.type : null }));
+    given = fillCodes(whsList, all);
+    for (const g of given) {
+      await client.query(
+        "UPDATE docs SET data = jsonb_set(data, '{code}', to_jsonb($3::text)), updated_at = now(), updated_by = $4 WHERE collection = $1 AND id = $2",
+        ['items', g.id, g.code, req.user.username]);
+      await client.query('INSERT INTO audit (username, collection, doc_id, op) VALUES ($1,$2,$3,$4)', [req.user.username, 'items', g.id, 'update']);
+    }
+    await client.query('COMMIT');
+  } catch (e) {
+    await client.query('ROLLBACK').catch(() => {});
+    throw e;
+  } finally { client.release(); }
+  if (given.length) broadcast('items');
+  const byWh = {};
+  for (const g of given) byWh[g.wh] = (byWh[g.wh] || 0) + 1;
+  res.json({ done: given.length, byWh: whsList.filter((w) => byWh[w.id]).map((w) => ({ name: w.name, n: byWh[w.id], first: given.find((g) => g.wh === w.id).code })) });
 }));
 
 // ---------- preview: the general manager sees the app as someone else ----------

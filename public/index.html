@@ -12,6 +12,8 @@
 <style>
 /* Design reference: Odoo web client (control panel, list views, form sheets, home-menu app icons).
    Fonts: Odoo's own stack — system UI fonts, with Noto Sans as the unicode/Arabic support font. */
+.codebar{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;background:var(--mist);border:1px solid color-mix(in srgb,var(--a) 30%,transparent);border-radius:12px;padding:8px 12px;margin:8px 0;font-size:14px;color:var(--txt)}
+.codebar b{color:var(--ink)}.codebar button{padding:6px 14px;min-height:0}
 :root{color-scheme:light dark;
  --font:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Helvetica Neue",Ubuntu,"Noto Sans",Arial,"Noto Sans Arabic",sans-serif;
  --hfont:"SF Pro Display",-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Helvetica Neue",Ubuntu,"Noto Sans",Arial,"Noto Sans Arabic",sans-serif;
@@ -328,8 +330,10 @@ body.athome .cp{display:none}
       <button class="mi" id="sDl">تنزيل كشف الأرصدة</button>
       <button class="mi" id="sCsv">نسخ لـ Excel</button>
       <button class="mi" id="labels">ملصقات باركود</button>
+      <button class="mi" id="fillCodes" hidden>أكواد للأصناف اللي من غير كود</button>
     </div></details>
   </div>
+  <div class="codebar" id="codeBar" hidden><span>فيه <b id="codeN"></b> من غير كود</span><button class="p" id="codeGo">اعمل أكواد</button></div>
   <div class="chips" id="sCats" role="tablist" aria-label="التصنيف"></div>
   <div class="flt"><select id="sLoc" hidden aria-label="المكان"></select><label class="chk"><input type="checkbox" id="sZero" checked> إخفاء اللي رصيده صفر</label><label class="chk" id="sLowW"><input type="checkbox" id="sLow"> النواقص بس</label></div>
   <p class="hint" id="sInfo"></p>
@@ -639,7 +643,7 @@ const qHit=(i,nq)=>!nq||[i.name,i.code,i.barcode].some(v=>v&&xNorm(v).includes(n
 function stockRows(){const q=xNorm($('#sQ').value),hz=$('#sZero').checked,lo=$('#sLow').checked;
   return items.filter(i=>(lo?isLow(i):(!hz||q||sq(i)>1e-9))&&qHit(i,q))
    .sort((a,b)=>String(a.code||a.name).localeCompare(String(b.code||b.name),'ar',{numeric:true}))}
-function renderStock(){$('#addItem').disabled=!db;if(!db)return;locOpts();$('#sLowW').hidden=!items.some(isLow)&&!$('#sLow').checked;const all=stockRows(),cats=catList().filter(([k])=>items.some(i=>i.type===k));
+function renderStock(){$('#addItem').disabled=!db;if(!db)return;codeBar();locOpts();$('#sLowW').hidden=!items.some(isLow)&&!$('#sLow').checked;const all=stockRows(),cats=catList().filter(([k])=>items.some(i=>i.type===k));
   if(sCat&&!cats.some(([k])=>k===sCat))sCat='';
   $('#sCats').innerHTML=[['','الكل'],...cats].map(([k,v])=>`<button type="button" role="tab" aria-selected="${sCat===k}" class="${sCat===k?'on':''}" data-sc="${esc(k)}">${esc(v)}<small>${fmt(all.filter(i=>!k||i.type===k).length)}</small></button>`).join('');
   const rows=all.filter(i=>!sCat||i.type===sCat);
@@ -1410,7 +1414,22 @@ async function xApply(dec){const c=curCount,ex=c.extra||[];if(!dec.length)return
     toast(dec.length===1?(nL?'اتربط ✓':nN?'اتضاف ✓':'اتجاهل'):'اتنفّذ · '+fmt(nL)+' ربط'+(nN?' · '+fmt(nN)+' جديد':''));renderCE()}catch(err){toast(errTxt(err))}}
 /* next free codes in a category, following the codes already used there (R-117 -> R-118) */
 function catRows(wh){return itemRows().filter(r=>{const i=items.find(t=>t.id===r.id);return !i||inCat(i,wh)})}
-function codeSeq(type,n){const cs=items.filter(i=>i.type===type).map(i=>String(i.code||'').match(/^(.*?)(\d+)$/)).filter(Boolean);if(!cs.length)return[];
+/* Orkim warehouses with no codes yet start their own series (same prefixes as the server's «اعمل أكواد») */
+function defPre(w){const n=whName(w);return w==='raw'||/خام/.test(n)?'R-':w==='fin'||/تام/.test(n)?'F-':w==='pack'||/عبو/.test(n)?'P-':w==='carton'||/كرتون|كراتين/.test(n)?'C-':w==='sticker'||/ستيكر/.test(n)?'S-':/شكاير|شكائر|أكياس|اكياس/.test(n)?'B-':'W'+(whs.filter(x=>(x.org||'orki')==='orki').findIndex(x=>x.id===w)+1)+'-'}
+const noCode=()=>org!=='orki'?[]:items.filter(i=>(i.org||'orki')==='orki'&&whs.some(w=>w.id===i.type&&(w.org||'orki')==='orki')&&!String(i.code||'').trim());
+const nA=(n,one,two,pl,sg)=>n===1?one:n===2?two:n<=10?fmt(n)+' '+pl:fmt(n)+' '+sg;
+function codeBar(){const can=org==='orki'&&/\brole-(admin|wh_manager)\b/.test(document.documentElement.className),n=can?noCode().length:0;
+  $('#codeBar').hidden=!n;$('#fillCodes').hidden=!n;if(n)$('#codeN').textContent=nA(n,'صنف واحد','صنفين','أصناف','صنف')}
+async function fillCodes(){$('#fillCodes').closest('details').open=false;const n=noCode().length;if(!n)return;
+  if(!await ask('أكواد للأصناف','هيتعمل كود لـ'+nA(n,'صنف واحد','صنفين','أصناف','صنف')+' من غير كود، حسب المخزن: الخامات R-001، المنتج التام F-001، العبوات P-001، الكرتون C-001، الستيكر S-001، الشكاير والأكياس B-001. الأصناف اللي ليها كود مش هتتغيّر، والأصناف الجديدة بعد كده هتاخد الكود اللي بعدها لوحدها.'))return;
+  const b=$('#codeGo');b.disabled=true;b.textContent='بيتعمل...';
+  try{const r=await fetch('/api/items/fill-codes',{method:'POST',headers:{'X-App':'1'}}),j=await r.json().catch(()=>({}));
+    if(!r.ok)throw new Error(j.message||'حصلت مشكلة، جرّب تاني.');
+    toast(j.done?'اتعمل '+nA(j.done,'كود واحد','كودين','أكواد','كود')+': '+j.byWh.map(x=>x.name.replace(/^مخزن /,'')+' '+fmt(x.n)).join('، '):'كل الأصناف ليها أكواد.')}
+  catch(e){toast(e.message||'حصلت مشكلة، جرّب تاني.')}finally{b.disabled=false;b.textContent='اعمل أكواد'}}
+$('#codeGo').addEventListener('click',fillCodes);$('#fillCodes').addEventListener('click',fillCodes);
+function codeSeq(type,n){const cs=items.filter(i=>i.type===type).map(i=>String(i.code||'').match(/^(.*?)(\d+)$/)).filter(Boolean);
+  if(!cs.length){if(org!=='orki'||!whs.some(w=>w.id===type))return[];const pre=defPre(type),used=new Set(items.map(i=>i.code));const out=[];let k=0;while(out.length<n){k++;const c=pre+String(k).padStart(3,'0');if(!used.has(c))out.push(c)}return out}
   const pc={};cs.forEach(m=>pc[m[1]]=(pc[m[1]]||0)+1);const pre=Object.keys(pc).sort((a,b)=>pc[b]-pc[a])[0],ms=cs.filter(m=>m[1]===pre),wd=Math.max(...ms.map(m=>m[2].length));
   let mx=Math.max(...ms.map(m=>+m[2]));const used=new Set(items.map(i=>i.code));const out=[];while(out.length<n){mx++;const c=pre+String(mx).padStart(wd,'0');if(!used.has(c))out.push(c)}return out}
 function defUnit(wh){return isWhCat()&&wh!=='raw'?'عدد':'كجم'}
