@@ -1455,6 +1455,7 @@ function csvRows(t){t=t.replace(/^\uFEFF/,'');const f=t.split(/\r?\n/)[0]||'',d=
   for(let i=0;i<t.length;i++){const ch=t[i];if(q){if(ch==='"'){if(t[i+1]==='"'){cell+='"';i++}else q=false}else cell+=ch}else if(ch==='"')q=true;else if(ch===d){row.push(cell);cell=''}else if(ch==='\n'||ch==='\r'){if(ch==='\r'&&t[i+1]==='\n')i++;row.push(cell);rows.push(row);row=[];cell=''}else cell+=ch}
   if(cell||row.length){row.push(cell);rows.push(row)}return rows}
 const isNumTxt=v=>{const s=toEn(v);return s!==''&&Number.isFinite(Number(s))};
+const uKey=u=>{const s=xNorm(u).replace(/^ال/,'').replace(/\.$/,'');return /^(كجم|كج|كيلو|كيلوجرام|كيلو جرام|كغ|kg|kgs)$/.test(s)?'kg':/^(عدد|قطعه|قطع|حبه|pc|pcs)$/.test(s)?'pc':/^(لتر|ل|l|lt|ltr)$/.test(s)?'l':/^(جرام|جم|g|gm)$/.test(s)?'g':s};
 function xlCols(rows){const P={key:/^(id|المعرف|معرف)$/i,code:/كود|code|sku|باركود|barcode/i,qty:/كمي|فعل|جرد|qty|quant|count|actual|رصيد|عدد|balance|stock/i,unit:/وحد|unit/i,size:/عبو|حجم|مقاس|size|pack/i,name:/صنف|بيان|اسم|خام|منتج|item|name|desc/i};
   for(let r=0;r<Math.min(rows.length,20);r++){const c={},qs=[];(rows[r]||[]).forEach((v,ix)=>{const s=String(v).trim();if(!s||s.length>40)return;for(const k of Object.keys(P))if(P[k].test(s)){if(k==='qty')qs.push([ix,s]);else if(c[k]==null)c[k]=ix;break}});
     if(qs.length){const st=qs.find(([,s])=>/فعل|جرد|count|actual/i.test(s));c.qty=(st||qs[0])[0]}
@@ -1502,7 +1503,7 @@ async function xlImport(x,w,dIn,msg,go,dlg){
       if(!i){extra.push({name:(name||code).slice(0,120),suggest:'',size:size.slice(0,30),qty:q,unit:unit.slice(0,20),note:(code&&name?'كود '+code:'')+(bad?' الكمية في الملف «'+raw.slice(0,20)+'» مش رقم':'')});continue}
       if(seen[i.id]){lines[i.id]=r3(lines[i.id]+q);flags[i.id]=(flags[i.id]?flags[i.id]+' · ':'')+'متكرر في الملف أكتر من مرة واتجمع';continue}
       seen[i.id]=1;lines[i.id]=q;const fl=[];if(bad)fl.push('الكمية في الملف «'+raw.slice(0,20)+'» مش رقم');
-      if(unit&&i.unit&&!unit.includes(i.unit)&&!i.unit.includes(unit)&&!(unit==='عدد'&&i.size))fl.push('الوحدة في الملف «'+unit+'» والصنف متسجل بـ«'+i.unit+'»');if(fl.length)flags[i.id]=fl.join(' · ')}
+      if(unit&&i.unit&&uKey(unit)!==uKey(i.unit)&&!unit.includes(i.unit)&&!i.unit.includes(unit)&&!(unit==='عدد'&&i.size))fl.push('الوحدة في الملف «'+unit+'» والصنف متسجل بـ«'+i.unit+'»');if(fl.length)flags[i.id]=fl.join(' · ')}
     if(!Object.keys(lines).length&&!extra.length){msg.textContent='مفيش أرقام في الملف. اتأكد إن عمود الكمية مش فاضي.';return}
     const d=dIn||today();
     const ref=await db.collection('counts').add({wh:w,date:d,status:'draft',lines,flags,alts:{},extra,photos:[],note:'من ملف Excel · '+x.name.slice(0,60)+(scanInbox?' · وصل من اللينك':''),at:Date.now()});doneInbox(ref.id);
@@ -1534,7 +1535,7 @@ function xlsxBook(rows,widths,hidden){const X=v=>String(v).replace(/&/g,'&amp;')
 $('#tplBtn').addEventListener('click',async()=>{const w=$('#scanForm').elements.wh.value;if(!w){toast('اختار المخزن الأول');return}if(!dl){toast('التنزيل مش متاح');return}
   const rs=items.filter(i=>inCat(i,w)).sort((a,b)=>xNorm(a.name).localeCompare(xNorm(b.name),'ar',{numeric:true})||String(a.size||'').localeCompare(String(b.size||''),'ar',{numeric:true}));
   if(!rs.length){toast('مفيش أصناف في المخزن ده لسه');return}
-  const data=xlsxBook([['اسم الصنف','الحجم','العدد بالعبوة','الكود','المعرف'],...rs.map(i=>[i.name,i.size||(num(i.pkgSize)>0?fmt(num(i.pkgSize))+' '+szU(i):''),'',i.code||'',i.id]),[],['↓ أصناف جديدة مش موجودة فوق: اكتب اسم الصنف والحجم والعدد في الصفوف اللي تحت']],[34,14,16,12,24],[4]);
+  const data=xlsxBook([['اسم الصنف','حجم العبوة','العدد','الوحدة','الكود','المعرف'],...rs.map(i=>[i.name,i.size||(num(i.pkgSize)>0?fmt(num(i.pkgSize))+' '+szU(i):''),'',i.unit||'',i.code||'',i.id]),[],['↓ أصناف جديدة مش موجودة فوق: اكتب اسم الصنف والحجم والعدد والوحدة في الصفوف اللي تحت']],[34,16,12,12,12,24],[5]);
   try{await dl.save({filename:'قالب جرد '+whName(w)+'.xlsx',data})}catch(err){if(err&&err.code!=='declined')toast('تعذّر التنزيل')}});
 /* one-by-one review of doubtful readings */
 function revQueue(){const c=curCount;if(!c||c.status!=='draft')return[];

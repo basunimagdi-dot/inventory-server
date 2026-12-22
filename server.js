@@ -335,7 +335,7 @@ app.get('/api/u/:token/template/:wh', wrap(async (req, res) => {
   if (!w) throw new HttpError(404, 'not_found', 'المخزن ده مش في اللينك.');
   const { rows } = await pool.query(
     "SELECT id, data FROM docs WHERE collection = 'items' AND data->>'type' = $1 AND coalesce(data->>'org', 'orki') = 'orki'", [w.id]);
-  const file = stocktakeTemplate(rows.map((r) => ({ id: r.id, name: r.data.name, size: r.data.size, pkgSize: r.data.pkgSize, pkgUnit: r.data.pkgUnit, code: r.data.code })));
+  const file = stocktakeTemplate(rows.map((r) => ({ id: r.id, name: r.data.name, size: r.data.size, pkgSize: r.data.pkgSize, pkgUnit: r.data.pkgUnit, unit: r.data.unit, code: r.data.code })));
   res.set('Cache-Control', 'no-store').attachment('stocktake-template.xlsx').send(file);
 }));
 app.post('/api/u/:token/file', express.raw({ type: () => true, limit: '15mb' }), wrap(async (req, res) => {

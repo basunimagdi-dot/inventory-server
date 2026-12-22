@@ -78,7 +78,7 @@ a.tpl svg{grid-row:span 2}a.tpl small{color:var(--mut);font-weight:500;font-size
       <label class="fl" id="whL">المخزن<select id="wh" required></select></label>
       <label class="fl">تاريخ الجرد<input id="date" type="date" required></label>
     </div>
-    <a class="tpl" id="tpl" href="#" download><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11M7 10l5 5 5-5"/><path d="M4 19h16"/></svg>نزّل قالب الجرد<small>فيه أسماء أصناف المخزن، تكتب الأعداد بس</small></a>
+    <a class="tpl" id="tpl" href="#" download><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11M7 10l5 5 5-5"/><path d="M4 19h16"/></svg>نزّل قالب الجرد<small>فيه أسماء أصناف المخزن ووحدة كل صنف، تكتب الأعداد بس</small></a>
     <label class="fl">اسمك<input id="by" autocomplete="name" maxlength="60" placeholder="اكتب اسمك"></label>
     <div>
       <div class="pick">
@@ -88,7 +88,7 @@ a.tpl svg{grid-row:span 2}a.tpl small{color:var(--mut);font-weight:500;font-size
       </div>
     </div>
     <div class="thumbs" id="thumbs"></div>
-    <p class="hint"><b>صنف مش موجود في القالب؟</b> اكتبه في آخر الملف تحت سطر «أصناف جديدة»: اسم الصنف والحجم والعدد. المدير هيراجعه ويضيفه.</p>
+    <p class="hint">اكتب العدد بنفس الوحدة اللي في عمود «الوحدة» (كجم، عدد، كيس...). لو عدّيت بوحدة تانية، غيّرها في نفس العمود. <b>صنف مش موجود في القالب؟</b> اكتبه في آخر الملف تحت سطر «أصناف جديدة»: الاسم والحجم والعدد والوحدة. المدير هيراجعه ويضيفه.</p>
     <label class="fl">ملاحظة (لو فيه)<textarea id="note" maxlength="300" placeholder="مثلاً: فيه صنف ناقص لسه هيوصل"></textarea></label>
     <button class="go" id="go" type="submit">ابعت الجرد</button>
     <p class="msg" id="msg" role="status" aria-live="polite"></p>
