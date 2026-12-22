@@ -66,7 +66,7 @@ dialog::backdrop{background:#0006}dialog form{display:grid;gap:12px}dialog .row{
 
   <section id="linksSec" hidden>
     <h2>لينكات رفع الجرد</h2>
-    <p class="hint">لينك سري تبعته لأمين المخزن، يرفع منه صور ورق الجرد أو ملف Excel <b>من غير تسجيل دخول</b>. الصفحة اللي بتفتح منه مفيهاش أي أرصدة ولا أصناف. اللي يترفع بيستناك في شاشة الجرد تحت «جرد وصل من اللينك»، تعمل منه المسودة وتراجعها وتعتمدها. لو اللينك وصل لحد غلط، دوس «قفل» أو «لينك جديد».</p>
+    <p class="hint">لينك سري تبعته لأمين المخزن، يرفع منه ملف Excel بتاع الجرد <b>من غير تسجيل دخول</b>. الصفحة اللي بتفتح منه مفيهاش أي أرصدة ولا أصناف. اللي يترفع بيستناك في شاشة الجرد تحت «جرد وصل من اللينك»، تعمل منه المسودة وتراجعها وتعتمدها. لو اللينك وصل لحد غلط، دوس «قفل» أو «لينك جديد».</p>
     <div id="links"></div>
     <h2 style="margin-top:18px">لينك جديد</h2>
     <form id="newL" class="row">
@@ -202,7 +202,7 @@ const whChips = (name, on) => LWH.length ? LWH.map((w) => `<label><input type="c
 const whNames = (ids) => ids.map((id) => (LWH.find((w) => w.id === id) || {}).name).filter(Boolean).join('، ');
 const when = (t) => t ? new Date(t).toLocaleString('en-GB', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : '';
 function waText(l) {
-  return `ده لينك رفع جرد ${whNames(l.whs)}:\n${linkUrl(l)}\n\nافتحه من الموبايل، صوّر ورق الجرد (كل صفحة لوحدها) أو ارفع ملف Excel، ودوس «ابعت الجرد». مش محتاج تسجيل دخول.\nاللينك ده ليك انت بس، متبعتهوش لحد.`;
+  return `ده لينك رفع جرد ${whNames(l.whs)}:\n${linkUrl(l)}\n\nافتحه، واختار ملف Excel بتاع الجرد، ودوس «ابعت الجرد». مش محتاج تسجيل دخول.\nاللينك ده ليك انت بس، متبعتهوش لحد.`;
 }
 async function loadLinks() {
   const r = await api('/api/links'); LINKS = r.links; LWH = r.warehouses || [];

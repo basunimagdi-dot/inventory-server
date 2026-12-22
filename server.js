@@ -290,7 +290,7 @@ app.post('/api/sample', needUser, express.json({ limit: '40mb' }), wrap(async (r
 // The owner makes a secret link for one or more warehouses. Whoever opens it sees only a small
 // upload page (no balances, no items). What they send waits in the stocktake screen as «جرد وصل
 // من اللينك» until the owner or the warehouse manager turns it into a draft.
-const LINK_MIMES = /^(image\/(jpeg|png|webp|heic|heif|gif)|application\/vnd\.openxmlformats-officedocument\.spreadsheetml\.sheet|text\/csv)$/;
+const LINK_MIMES = /^(application\/vnd\.openxmlformats-officedocument\.spreadsheetml\.sheet|text\/csv)$/;
 const TOKEN_RE = /^[A-Za-z0-9_-]{20,64}$/;
 const LINK_CLOSED = 'اللينك ده مقفول أو اتغيّر. اطلب لينك جديد من المدير.';
 const newToken = () => crypto.randomBytes(18).toString('base64url');
@@ -332,7 +332,7 @@ app.post('/api/u/:token/file', express.raw({ type: () => true, limit: '15mb' }),
   if (tooMany('lf:' + l.id, 150, 3600e3)) throw new HttpError(429, 'rate_limited', 'اترفع ملفات كتير الساعة دي. جرّب كمان شوية.');
   if (tooMany('lb:' + l.id, 400 * 1048576, 86400e3, req.body?.length || 0)) throw new HttpError(429, 'rate_limited', 'اترفع ملفات كتير النهارده من اللينك ده. كلّم المدير.');
   const mime = String(req.get('Content-Type') || '').split(';')[0].trim().toLowerCase();
-  if (!LINK_MIMES.test(mime) || !req.body?.length) throw new HttpError(400, 'invalid_argument', 'الملف لازم يبقى صورة أو ملف Excel.');
+  if (!LINK_MIMES.test(mime) || !req.body?.length) throw new HttpError(400, 'invalid_argument', 'الجرد بيترفع بملف Excel بس (xlsx أو csv).');
   let name = ''; try { name = decodeURIComponent(req.get('X-Name') || ''); } catch { name = ''; }
   const id = newId();
   await pool.query('INSERT INTO assets (id, mime, bytes, created_by, name) VALUES ($1,$2,$3,$4,$5)', [id, mime, req.body, 'link:' + l.id, clean(name, 120) || 'ملف']);
@@ -344,7 +344,7 @@ app.post('/api/u/:token/send', express.json({ limit: '20kb' }), wrap(async (req,
   const { wh, date, by, note, files } = req.body || {};
   if (typeof wh !== 'string' || !l.whs.includes(wh)) throw new HttpError(400, 'invalid_argument', 'اختار المخزن.');
   const ids = Array.isArray(files) ? [...new Set(files)] : [];
-  if (!ids.length || ids.length > 40 || !ids.every((f) => typeof f === 'string' && ID_RE.test(f))) throw new HttpError(400, 'invalid_argument', 'ارفع صور الجرد أو ملف Excel الأول.');
+  if (!ids.length || ids.length > 1 || !ids.every((f) => typeof f === 'string' && ID_RE.test(f))) throw new HttpError(400, 'invalid_argument', 'ارفع ملف Excel بتاع الجرد الأول.');
   const { rows } = await pool.query(
     "SELECT id, mime, name, length(bytes) AS size FROM assets WHERE id = ANY($1) AND created_by = $2 AND created_at > now() - interval '1 day'",
     [ids, 'link:' + l.id]);

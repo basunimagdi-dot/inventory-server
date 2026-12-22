@@ -31,7 +31,7 @@ textarea{padding:10px 12px;min-height:70px;resize:vertical}
 input:focus-visible,select:focus-visible,textarea:focus-visible,button:focus-visible,.pick label:focus-within{outline:3px solid color-mix(in srgb,var(--a) 45%,transparent);outline-offset:1px}
 .f2{display:grid;grid-template-columns:1fr 1fr;gap:12px}
 .whfix{min-height:48px;display:flex;align-items:center;padding:0 12px;border-radius:12px;background:var(--soft);font-weight:600;color:var(--ink)}
-.pick{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.pick{display:grid;gap:10px}
 .pick label{position:relative;display:grid;justify-items:center;gap:6px;padding:16px 10px;border-radius:14px;background:color-mix(in srgb,#714B67 10%,var(--card));color:var(--p);font-weight:700;text-align:center;cursor:pointer;border:1.5px dashed color-mix(in srgb,#714B67 45%,transparent)}
 .pick label.alt{background:var(--soft);color:var(--ink);border-color:var(--line2)}
 .pick input{position:absolute;inset:0;opacity:0;width:100%;height:100%;cursor:pointer}
@@ -44,7 +44,7 @@ input:focus-visible,select:focus-visible,textarea:focus-visible,button:focus-vis
 .th button{position:absolute;top:4px;inset-inline-start:4px;width:28px;height:28px;min-height:0;border-radius:50%;border:0;background:#000a;color:#fff;font-size:16px;line-height:1;padding:0;cursor:pointer}
 .th .st{position:absolute;bottom:0;inset-inline:0;background:#000a;color:#fff;font-size:11px;padding:2px}
 .th.up .st{background:var(--ok)}
-.th.xl{background:color-mix(in srgb,#1f8f4e 14%,var(--card))}
+.th.xl{background:color-mix(in srgb,#1f8f4e 14%,var(--card));aspect-ratio:auto;grid-column:1/-1;min-height:62px;padding:10px 46px;font-size:15px;font-weight:600;direction:ltr}.th.xl .st{display:none}
 button.go{font:inherit;font-size:17px;font-weight:700;min-height:54px;border:0;border-radius:14px;background:var(--p);color:#fff;cursor:pointer;width:100%}
 button.go:disabled{opacity:.6;cursor:default}
 button.sec{font:inherit;font-weight:600;min-height:48px;border:0;border-radius:12px;background:var(--soft);color:var(--ink);cursor:pointer;width:100%}
@@ -79,16 +79,13 @@ button.sec{font:inherit;font-weight:600;min-height:48px;border:0;border-radius:1
     <label class="fl">اسمك<input id="by" autocomplete="name" maxlength="60" placeholder="اكتب اسمك"></label>
     <div>
       <div class="pick">
-        <label><input type="file" id="cam" accept="image/*" capture="environment">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg>
-          صوّر ورقة<small>كل صفحة لوحدها</small></label>
-        <label class="alt"><input type="file" id="lib" multiple accept="image/*,.xlsx,.csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,text/csv">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="2"/><path d="M21 16l-5-5-9 9"/></svg>
-          اختار صور أو Excel<small>من الموبايل أو الكمبيوتر</small></label>
+        <label><input type="file" id="lib" accept=".xlsx,.csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,text/csv">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><path d="M14 3v6h6"/><path d="M8 13l4 5M12 13l-4 5"/></svg>
+          <span id="pickT">اختار ملف Excel</span><small>من الموبايل أو الكمبيوتر</small></label>
       </div>
     </div>
     <div class="thumbs" id="thumbs"></div>
-    <p class="hint">صوّر الورقة كلها في نور كويس، وخلّي الكلام واضح ومش مايل.</p>
+    <p class="hint">لو معاك قالب الجرد من المدير، اكتب فيه الأعداد بس وارفعه زي ما هو.</p>
     <label class="fl">ملاحظة (لو فيه)<textarea id="note" maxlength="300" placeholder="مثلاً: فيه صنف ناقص لسه هيوصل"></textarea></label>
     <button class="go" id="go" type="submit">ابعت الجرد</button>
     <p class="msg" id="msg" role="status" aria-live="polite"></p>
@@ -133,38 +130,22 @@ async function load() {
   } catch { $('#load').textContent = 'مفيش اتصال بالإنترنت. اتأكد من النت وافتح اللينك تاني.'; }
 }
 
-const pics = (n) => n === 1 ? 'صورة واحدة' : n === 2 ? 'صورتين' : n + (n <= 10 ? ' صور' : ' صورة');
 const isXL = (f) => /\.(xlsx|csv)$/i.test(f.name) || Object.values(XL).includes(f.type);
-async function shrink(file) {
-  if (isXL(file) || !/^image\//.test(file.type || 'image/')) return file;
-  try {
-    const bmp = await createImageBitmap(file);
-    const k = Math.min(1, 2400 / Math.max(bmp.width, bmp.height));
-    if (k === 1 && file.type === 'image/jpeg' && file.size < 3e6) return file;
-    const c = document.createElement('canvas');
-    c.width = Math.round(bmp.width * k); c.height = Math.round(bmp.height * k);
-    c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height);
-    const blob = await new Promise((r) => c.toBlob(r, 'image/jpeg', 0.85));
-    return blob ? new File([blob], (file.name || 'صورة').replace(/\.[^.]+$/, '') + '.jpg', { type: 'image/jpeg' }) : file;
-  } catch { return file; }
-}
-async function add(list) {
-  for (const f of list) {
-    if (files.length >= 40) { say('أقصى عدد 40 ملف في المرة.', true); break; }
-    const x = { file: await shrink(f), id: null };
-    x.url = isXL(x.file) ? null : URL.createObjectURL(x.file);
-    files.push(x);
-  }
+function add(list) {
+  const f = list[0]; if (!f) return;
+  if (/\.xls$/i.test(f.name)) { say('ملفات ‎.xls القديمة مش مدعومة. احفظ الملف كـ ‎.xlsx وارفعه تاني.', true); return; }
+  if (!isXL(f)) { say('الجرد بيترفع بملف Excel بس (xlsx أو csv).', true); return; }
+  files = [{ file: f, id: null, url: null }];
   draw(); say('');
 }
 function draw() {
+  $('#pickT').textContent = files.length ? 'غيّر الملف' : 'اختار ملف Excel';
   $('#thumbs').innerHTML = files.map((x, i) => `<div class="th ${x.id ? 'up' : ''} ${x.url ? '' : 'xl'}">${x.url ? `<img src="${x.url}" alt="">` : '<span></span>'}
     <button type="button" data-rm="${i}" aria-label="شيل الملف">×</button>${x.id ? '<span class="st">اترفع ✓</span>' : `<span class="st">${x.url ? 'صفحة ' + (i + 1) : 'Excel'}</span>`}</div>`).join('');
   files.forEach((x, i) => { if (!x.url) $('#thumbs').children[i].querySelector('span').textContent = x.file.name; });
 }
 function say(t, bad) { $('#msg').textContent = t; $('#msg').className = 'msg' + (bad ? ' bad' : ''); }
 
-$('#cam').addEventListener('change', (e) => { add([...e.target.files]); e.target.value = ''; });
 $('#lib').addEventListener('change', (e) => { add([...e.target.files]); e.target.value = ''; });
 $('#thumbs').addEventListener('click', (e) => {
   const b = e.target.closest('[data-rm]'); if (!b || busy) return;
@@ -175,9 +156,7 @@ $('#f').addEventListener('submit', async (e) => {
   e.preventDefault(); if (busy) return;
   const wh = $('#wh').value, by = $('#by').value.trim();
   if (!wh) return say('اختار المخزن.', true);
-  if (!files.length) return say('صوّر ورق الجرد أو اختار ملف Excel الأول.', true);
-  const xl = files.filter((x) => isXL(x.file)).length;
-  if (xl && (xl > 1 || xl < files.length)) return say('ابعت ملف Excel واحد لوحده، أو صور بس. مش الاتنين مع بعض.', true);
+  if (!files.length) return say('اختار ملف Excel بتاع الجرد الأول.', true);
   if (!by) return say('اكتب اسمك.', true);
   localStorage.setItem('uploadBy', by);
   busy = true; $('#go').disabled = true;
@@ -187,7 +166,7 @@ $('#f').addEventListener('submit', async (e) => {
       say(files.length > 1 ? `بيرفع ${i + 1} من ${files.length}…` : 'بيرفع…');
       const ext = (x.file.name.match(/\.(xlsx|csv)$/i) || [])[1];
       const r = await fetch(api('/file'), { method: 'POST', body: x.file,
-        headers: { 'X-App': '1', 'Content-Type': (ext && XL[ext.toLowerCase()]) || x.file.type || 'image/jpeg', 'X-Name': encodeURIComponent(x.file.name || '') } });
+        headers: { 'X-App': '1', 'Content-Type': (ext && XL[ext.toLowerCase()]) || x.file.type, 'X-Name': encodeURIComponent(x.file.name || '') } });
       const b = await r.json().catch(() => ({}));
       if (r.status === 404) return closed(b.message);
       if (!r.ok) throw new Error(b.message || 'الرفع فشل.');
@@ -200,7 +179,7 @@ $('#f').addEventListener('submit', async (e) => {
     if (r.status === 404) return closed(b.message);
     if (!r.ok) throw new Error(b.message || 'الإرسال فشل.');
     const w = whs.find((x) => x.id === wh);
-    $('#doneMsg').textContent = `جرد ${w ? w.name : 'المخزن'} (${xl ? 'ملف Excel' : pics(files.length)}) وصل للمدير، وهيتراجع ويتعتمد. شكراً يا ${by}.`;
+    $('#doneMsg').textContent = `جرد ${w ? w.name : 'المخزن'} وصل للمدير، وهيتراجع ويتعتمد. شكراً يا ${by}.`;
     files.forEach((x) => x.url && URL.revokeObjectURL(x.url)); files = []; draw(); $('#note').value = ''; say('');
     $('#f').hidden = true; $('#done').hidden = false; scrollTo(0, 0);
   } catch (err) {
