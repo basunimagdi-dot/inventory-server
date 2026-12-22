@@ -56,7 +56,9 @@ button.sec{font:inherit;font-weight:600;min-height:48px;border:0;border-radius:1
 .big .ic.no{background:color-mix(in srgb,var(--r) 14%,transparent);color:var(--r)}
 .big h2{margin:0;color:var(--ink);font-size:20px}.big p{margin:0;color:var(--mut)}
 .load{text-align:center;color:var(--mut);padding:30px}
-@media(max-width:380px){.f2{grid-template-columns:1fr}}
+a.tpl{display:grid;grid-template-columns:auto 1fr;align-items:center;column-gap:10px;padding:12px 14px;border-radius:12px;background:color-mix(in srgb,#017E84 10%,var(--card));color:var(--a);font-weight:700;text-decoration:none;border:1px solid color-mix(in srgb,#017E84 30%,transparent)}
+a.tpl svg{grid-row:span 2}a.tpl small{color:var(--mut);font-weight:500;font-size:12.5px}
+@media(max-width:440px){.f2{grid-template-columns:1fr}}
 </style>
 </head>
 <body>
@@ -76,6 +78,7 @@ button.sec{font:inherit;font-weight:600;min-height:48px;border:0;border-radius:1
       <label class="fl" id="whL">المخزن<select id="wh" required></select></label>
       <label class="fl">تاريخ الجرد<input id="date" type="date" required></label>
     </div>
+    <a class="tpl" id="tpl" href="#" download><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11M7 10l5 5 5-5"/><path d="M4 19h16"/></svg>نزّل قالب الجرد<small>فيه أسماء أصناف المخزن، تكتب الأعداد بس</small></a>
     <label class="fl">اسمك<input id="by" autocomplete="name" maxlength="60" placeholder="اكتب اسمك"></label>
     <div>
       <div class="pick">
@@ -85,7 +88,7 @@ button.sec{font:inherit;font-weight:600;min-height:48px;border:0;border-radius:1
       </div>
     </div>
     <div class="thumbs" id="thumbs"></div>
-    <p class="hint">لو معاك قالب الجرد من المدير، اكتب فيه الأعداد بس وارفعه زي ما هو.</p>
+    <p class="hint"><b>صنف مش موجود في القالب؟</b> اكتبه في آخر الملف تحت سطر «أصناف جديدة»: اسم الصنف والحجم والعدد. المدير هيراجعه ويضيفه.</p>
     <label class="fl">ملاحظة (لو فيه)<textarea id="note" maxlength="300" placeholder="مثلاً: فيه صنف ناقص لسه هيوصل"></textarea></label>
     <button class="go" id="go" type="submit">ابعت الجرد</button>
     <p class="msg" id="msg" role="status" aria-live="polite"></p>
@@ -125,6 +128,7 @@ async function load() {
     $('#wh').innerHTML = (whs.length > 1 ? '<option value="">اختار المخزن</option>' : '') + whs.map((w) => `<option value="${w.id.replace(/"/g, '')}"></option>`).join('');
     [...$('#wh').options].forEach((o) => { const w = whs.find((x) => x.id === o.value); if (w) o.textContent = w.name; });
     $('#date').value = today();
+    setTpl();
     $('#by').value = localStorage.getItem('uploadBy') || b.label || '';
     $('#load').hidden = true; $('#f').hidden = false;
   } catch { $('#load').textContent = 'مفيش اتصال بالإنترنت. اتأكد من النت وافتح اللينك تاني.'; }
@@ -146,6 +150,14 @@ function draw() {
 }
 function say(t, bad) { $('#msg').textContent = t; $('#msg').className = 'msg' + (bad ? ' bad' : ''); }
 
+function setTpl() {
+  const wh = $('#wh').value;
+  const w = whs.find((x) => x.id === wh);
+  $('#tpl').href = wh ? api('/template/' + encodeURIComponent(wh)) : '#';
+  $('#tpl').download = w ? 'stocktake-template.xlsx' : '';
+}
+$('#f').addEventListener('change', (e) => { if (e.target.id === 'wh') setTpl(); });
+$('#tpl').addEventListener('click', (e) => { if (!$('#wh').value) { e.preventDefault(); say('اختار المخزن الأول علشان تنزّل القالب بتاعه.', true); } });
 $('#lib').addEventListener('change', (e) => { add([...e.target.files]); e.target.value = ''; });
 $('#thumbs').addEventListener('click', (e) => {
   const b = e.target.closest('[data-rm]'); if (!b || busy) return;

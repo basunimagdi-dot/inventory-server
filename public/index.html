@@ -484,7 +484,7 @@ body.athome .cp{display:none}
   <p class="hint" id="scanHint">اختار المخزن، وبعدين ارفع <b>ملف Excel</b> بتاع الجرد. البرنامج هيطابق الأصناف ويوريك في شاشة واحدة اللي محتاج رأيك بس.</p>
   <div class="f2"><label class="fl">المخزن<select name="wh" required></select></label><label class="fl">تاريخ الجرد<input name="date" type="date"></label></div>
   <label class="fl">ملف الجرد (Excel)<input name="files" type="file" accept=".xlsx,.csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,text/csv"></label>
-  <p class="hint" style="margin:0">تقدر تنزّل <button type="button" class="lnk" id="tplBtn" style="display:inline">قالب Excel جاهز للمخزن ده</button>: فيه أسماء الأصناف، وتكتب العدد بس. كده المطابقة بتطلع مظبوطة 100%.</p>
+  <p class="hint" style="margin:0">تقدر تنزّل <button type="button" class="lnk" id="tplBtn" style="display:inline">قالب Excel جاهز للمخزن ده</button>: فيه أسماء الأصناف، وتكتب العدد بس، ولو فيه صنف مش في القايمة يتكتب في آخر الملف. كده المطابقة بتطلع مظبوطة 100%.</p>
   <div class="thumbs" id="scanThumbs"></div><p class="hint" id="scanMsg" aria-live="polite"></p>
   <div class="row"><button class="p" id="scanGo" type="submit">اعمل مسودة الجرد</button><button type="button" id="scanStop" hidden>إيقاف</button><button type="button" data-close>إلغاء</button></div></form></dialog>
 <dialog id="xlDlg"><form id="xlForm"><h3>رفع الجرد من ملف Excel</h3>
@@ -1534,7 +1534,7 @@ function xlsxBook(rows,widths,hidden){const X=v=>String(v).replace(/&/g,'&amp;')
 $('#tplBtn').addEventListener('click',async()=>{const w=$('#scanForm').elements.wh.value;if(!w){toast('اختار المخزن الأول');return}if(!dl){toast('التنزيل مش متاح');return}
   const rs=items.filter(i=>inCat(i,w)).sort((a,b)=>xNorm(a.name).localeCompare(xNorm(b.name),'ar',{numeric:true})||String(a.size||'').localeCompare(String(b.size||''),'ar',{numeric:true}));
   if(!rs.length){toast('مفيش أصناف في المخزن ده لسه');return}
-  const data=xlsxBook([['اسم الصنف','الحجم','العدد بالعبوة','الكود','المعرف'],...rs.map(i=>[i.name,i.size||(num(i.pkgSize)>0?fmt(num(i.pkgSize))+' '+szU(i):''),'',i.code||'',i.id])],[34,14,16,12,24],[4]);
+  const data=xlsxBook([['اسم الصنف','الحجم','العدد بالعبوة','الكود','المعرف'],...rs.map(i=>[i.name,i.size||(num(i.pkgSize)>0?fmt(num(i.pkgSize))+' '+szU(i):''),'',i.code||'',i.id]),[],['↓ أصناف جديدة مش موجودة فوق: اكتب اسم الصنف والحجم والعدد في الصفوف اللي تحت']],[34,14,16,12,24],[4]);
   try{await dl.save({filename:'قالب جرد '+whName(w)+'.xlsx',data})}catch(err){if(err&&err.code!=='declined')toast('تعذّر التنزيل')}});
 /* one-by-one review of doubtful readings */
 function revQueue(){const c=curCount;if(!c||c.status!=='draft')return[];

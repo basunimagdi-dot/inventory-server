@@ -13,6 +13,7 @@ import {
   hashPassword, checkPassword, passwordProblem, loginBlocked, loginFailed, loginOk,
 } from './lib/auth.js';
 import { readImages, sampleEnabled, IMAGE_LIMITS } from './lib/sample.js';
+import { stocktakeTemplate } from './lib/xlsx.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const pub = (f) => path.join(here, 'public', f);
@@ -326,6 +327,16 @@ app.get('/api/u/:token', wrap(async (req, res) => {
   const l = await linkFor(req);
   const names = Object.fromEntries((await orkimWarehouses()).map((w) => [w.id, w.name]));
   res.set('Cache-Control', 'no-store').json({ label: l.label, whs: l.whs.filter((w) => names[w]).map((w) => ({ id: w, name: names[w] })) });
+}));
+// The Excel template for one of the link's warehouses: item names, sizes and codes only (no balances).
+app.get('/api/u/:token/template/:wh', wrap(async (req, res) => {
+  const l = await linkFor(req);
+  const w = (await orkimWarehouses()).find((x) => x.id === req.params.wh && l.whs.includes(x.id));
+  if (!w) throw new HttpError(404, 'not_found', 'المخزن ده مش في اللينك.');
+  const { rows } = await pool.query(
+    "SELECT id, data FROM docs WHERE collection = 'items' AND data->>'type' = $1 AND coalesce(data->>'org', 'orki') = 'orki'", [w.id]);
+  const file = stocktakeTemplate(rows.map((r) => ({ id: r.id, name: r.data.name, size: r.data.size, pkgSize: r.data.pkgSize, pkgUnit: r.data.pkgUnit, code: r.data.code })));
+  res.set('Cache-Control', 'no-store').attachment('stocktake-template.xlsx').send(file);
 }));
 app.post('/api/u/:token/file', express.raw({ type: () => true, limit: '15mb' }), wrap(async (req, res) => {
   const l = await linkFor(req);
