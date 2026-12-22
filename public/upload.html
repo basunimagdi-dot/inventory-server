@@ -88,7 +88,7 @@ a.tpl svg{grid-row:span 2}a.tpl small{color:var(--mut);font-weight:500;font-size
       </div>
     </div>
     <div class="thumbs" id="thumbs"></div>
-    <p class="hint">اكتب العدد بنفس الوحدة اللي في عمود «الوحدة» (كجم، عدد، كيس...). لو عدّيت بوحدة تانية، غيّرها في نفس العمود. <b>صنف مش موجود في القالب؟</b> اكتبه في آخر الملف تحت سطر «أصناف جديدة»: الاسم والحجم والعدد والوحدة. المدير هيراجعه ويضيفه.</p>
+    <p class="hint"><span id="hUnit">اكتب العدد بنفس الوحدة اللي في عمود «الوحدة» (كجم، عدد، كيس...). لو عدّيت بوحدة تانية، غيّرها في نفس العمود. </span>الصنف اللي مش موجود عندك اكتب قدامه 0. <b>صنف مش موجود في القالب؟</b> اكتبه في آخر الملف تحت سطر «أصناف جديدة»: <span id="hNew">الاسم والحجم والعدد والوحدة</span>. المدير هيراجعه ويضيفه.</p>
     <label class="fl">ملاحظة (لو فيه)<textarea id="note" maxlength="300" placeholder="مثلاً: فيه صنف ناقص لسه هيوصل"></textarea></label>
     <button class="go" id="go" type="submit">ابعت الجرد</button>
     <p class="msg" id="msg" role="status" aria-live="polite"></p>
@@ -155,6 +155,10 @@ function setTpl() {
   const w = whs.find((x) => x.id === wh);
   $('#tpl').href = wh ? api('/template/' + encodeURIComponent(wh)) : '#';
   $('#tpl').download = w ? 'stocktake-template.xlsx' : '';
+  // the hint follows the chosen warehouse's template: raw materials have no size column, pieces warehouses no unit column
+  const c = w?.cols || { size: true, unit: true };
+  $('#hUnit').hidden = !c.unit;
+  $('#hNew').textContent = ['الاسم', c.size && 'الحجم', 'العدد', c.unit && 'الوحدة'].filter(Boolean).join(' و');
 }
 $('#f').addEventListener('change', (e) => { if (e.target.id === 'wh') setTpl(); });
 $('#tpl').addEventListener('click', (e) => { if (!$('#wh').value) { e.preventDefault(); say('اختار المخزن الأول علشان تنزّل القالب بتاعه.', true); } });

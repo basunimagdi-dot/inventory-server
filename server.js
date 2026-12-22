@@ -327,7 +327,8 @@ app.get('/u/:token', (req, res) => res.set({ 'Cache-Control': 'no-cache', 'Refer
 app.get('/api/u/:token', wrap(async (req, res) => {
   const l = await linkFor(req);
   const names = Object.fromEntries((await orkimWarehouses()).map((w) => [w.id, w.name]));
-  res.set('Cache-Control', 'no-store').json({ label: l.label, whs: l.whs.filter((w) => names[w]).map((w) => ({ id: w, name: names[w] })) });
+  res.set('Cache-Control', 'no-store').json({ label: l.label,
+    whs: l.whs.filter((w) => names[w]).map((w) => ({ id: w, name: names[w], cols: templateColumns({ id: w, name: names[w] }) })) });
 }));
 // The Excel template for one of the link's warehouses: item names, sizes and codes only (no balances).
 app.get('/api/u/:token/template/:wh', wrap(async (req, res) => {
