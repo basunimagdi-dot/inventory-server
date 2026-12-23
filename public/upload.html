@@ -127,7 +127,7 @@ async function load() {
     }
     $('#wh').innerHTML = (whs.length > 1 ? '<option value="">اختار المخزن</option>' : '') + whs.map((w) => `<option value="${w.id.replace(/"/g, '')}"></option>`).join('');
     [...$('#wh').options].forEach((o) => { const w = whs.find((x) => x.id === o.value); if (w) o.textContent = w.name; });
-    $('#date').value = today();
+    $('#date').value = $('#date').max = today(); $('#date').min = '2020-01-01';
     setTpl();
     $('#by').value = localStorage.getItem('uploadBy') || b.label || '';
     $('#load').hidden = true; $('#f').hidden = false;
@@ -173,6 +173,9 @@ $('#f').addEventListener('submit', async (e) => {
   const wh = $('#wh').value, by = $('#by').value.trim();
   if (!wh) return say('اختار المخزن.', true);
   if (!files.length) return say('اختار ملف Excel بتاع الجرد الأول.', true);
+  const day = $('#date').value;
+  if (!day || day < '2020-01-01') return say('راجع تاريخ الجرد.', true);
+  if (day > today()) return say('تاريخ الجرد لسه مجاش. راجعه.', true);
   if (!by) return say('اكتب اسمك.', true);
   localStorage.setItem('uploadBy', by);
   busy = true; $('#go').disabled = true;

@@ -88,14 +88,18 @@ dialog::backdrop{background:#0006}dialog form{display:grid;gap:12px}dialog .row{
   </section>
 
   <section id="backupSec" hidden>
-    <h2>النسخ الاحتياطي ونقل البيانات</h2>
-    <p class="hint">«تنزيل نسخة» بينزّل كل البيانات في ملف واحد. «استيراد» بيرفع ملف بنفس الشكل، زي ملف البيانات اللي اتصدّر من النسخة القديمة.</p>
+    <h2>النسخ الاحتياطي</h2>
+    <p class="hint">البرنامج بيعمل نسخة لوحده كل ليلة على السيرفر وبيحتفظ بآخر 14 نسخة. نزّل نسخة على جهازك كل أسبوع كمان، علشان تبقى معاك لو حصلت مشكلة في السيرفر نفسه.</p>
+    <div class="row"><button class="p" type="button" id="exp">نزّل نسخة على جهازك</button><span class="hint" id="lastDl" style="align-self:center"></span></div>
+    <h3 style="margin:16px 0 6px;font-size:15px">النسخ اللي على السيرفر</h3>
+    <div id="snaps" class="hint">بيحمّل…</div>
+    <details style="margin-top:14px"><summary style="cursor:pointer;font-weight:600">رجّع بيانات من ملف</summary>
+    <p class="hint">اختار ملف نسخة احتياطية. البرنامج هيقولك الأول إيه اللي هيحصل، ومش هيغيّر حاجة غير لما توافق.</p>
     <div class="row">
-      <button type="button" id="exp">تنزيل نسخة احتياطية</button>
-      <label for="impFile" style="flex:2 1 220px">ملف للاستيراد (.json)<input id="impFile" type="file" accept=".json,application/json"></label>
-      <label for="impMode">طريقة الاستيراد<select id="impMode"><option value="merge">ضيف وحدّث (سيب الباقي)</option><option value="replace">امسح كل البيانات الحالية وحط الملف</option></select></label>
-      <button class="p" type="button" id="imp">استيراد</button>
-    </div>
+      <label for="impFile" style="flex:2 1 220px">ملف النسخة<input id="impFile" type="file" accept=".json,.gz,application/json,application/gzip"></label>
+      <label for="impMode">الطريقة<select id="impMode"><option value="missing">ضيف الناقص بس (الأأمن)</option><option value="merge">ضيف الناقص، وخُد كلام الملف في المختلف</option><option value="replace">ارجع لحالة الملف بالظبط</option></select></label>
+      <button type="button" id="imp">راجع الملف</button>
+    </div></details>
     <p class="msg" id="bMsg" role="status"></p>
   </section>
 </main>
@@ -165,7 +169,7 @@ async function loadUsers() {
 }
 (async () => {
   me = await api('/api/me');
-  if (me.realRole === 'admin') { $('#usersSec').hidden = false; $('#backupSec').hidden = false; $('#linksSec').hidden = false; await loadUsers(); await loadLinks(); }
+  if (me.realRole === 'admin') { $('#usersSec').hidden = false; $('#backupSec').hidden = false; $('#linksSec').hidden = false; await loadUsers(); await loadLinks(); loadSnaps(); }
 })().catch((e) => say($('#pwMsg'), e.message));
 
 $('#users').addEventListener('click', async (e) => {
@@ -253,17 +257,61 @@ $('#newL').addEventListener('submit', async (e) => {
   } catch (err) { say($('#lMsg'), err.message); }
 });
 
-$('#exp').addEventListener('click', () => { location.href = '/api/export'; });
+const AR = { warehouses: 'مخازن', items: 'أصناف', moves: 'حركات', counts: 'جرود', invoices: 'فواتير بيع', purchases: 'فواتير شراء', parties: 'عملاء وموردين', payments: 'دفعات', inbox: 'جرد من اللينك', pictures: 'صور وملفات' };
+const whenT = (d) => new Date(d).toLocaleString('ar-EG-u-nu-latn', { dateStyle: 'medium', timeStyle: 'short' });
+const size = (b) => (b > 1048576 ? (b / 1048576).toFixed(1) + ' ميجا' : Math.max(1, Math.round(b / 1024)) + ' كيلوبايت');
+async function loadSnaps() {
+  try {
+    const { list, lastDownload } = await api('/api/backups');
+    const days = lastDownload ? Math.floor((Date.now() - new Date(lastDownload)) / 864e5) : null;
+    $('#lastDl').textContent = days === null ? 'لسه منزّلتش نسخة على جهازك.' : 'آخر مرة نزّلت نسخة: ' + (days === 0 ? 'النهارده' : days === 1 ? 'امبارح' : 'من ' + days + ' يوم') + '.';
+    $('#snaps').innerHTML = list.length ? '' : 'أول نسخة هتتعمل الليلة دي.';
+    for (const x of list) {
+      const d = document.createElement('div'); d.className = 'row'; d.style.cssText = 'align-items:center;border-top:1px solid var(--line,#ddd);padding:8px 0;margin:0';
+      const t = document.createElement('span'); t.style.flex = '1 1 200px'; t.textContent = (x.kind === 'nightly' ? 'نسخة تلقائية' : 'اتحفظت قبل استرجاع') + ' · ' + whenT(x.at) + ' · ' + size(x.size);
+      const a = document.createElement('button'); a.type = 'button'; a.textContent = 'نزّلها'; a.onclick = () => { location.href = '/api/backups/' + x.name; setTimeout(loadSnaps, 3000); };
+      const b = document.createElement('button'); b.type = 'button'; b.textContent = 'ارجع لها'; b.onclick = () => bring('/api/backups/' + x.name + '/restore', null, 'replace', b);
+      d.append(t, a, b); $('#snaps').append(d);
+    }
+  } catch (err) { $('#snaps').textContent = err.message; }
+}
+$('#exp').addEventListener('click', () => { location.href = '/api/export'; setTimeout(loadSnaps, 3000); });
+async function send(url, body) {
+  const h = { ...H }; if (body) h['Content-Type'] = 'application/json';
+  if (body && window.CompressionStream) { body = await new Response(new Blob([body]).stream().pipeThrough(new CompressionStream('gzip'))).blob(); h['Content-Encoding'] = 'gzip'; }
+  const r = await fetch(url, { method: 'POST', headers: h, body }), j = await r.json().catch(() => ({}));
+  if (r.status === 401) location.href = '/login';
+  if (!r.ok) throw new Error(j.message || (r.status === 413 ? 'الملف كبير قوي.' : 'حصلت مشكلة.'));
+  return j;
+}
+// Says what would happen, asks, then does it. The server saves a copy of the current data first.
+async function bring(url, body, mode, btn) {
+  const m = $('#bMsg'); btn.disabled = true; say(m, 'بيراجع الملف…', true);
+  try {
+    const c = await send(url + '?check=1', body), L = [];
+    L.push('النسخة ' + (c.exportedAt ? 'من ' + whenT(c.exportedAt) : 'من غير تاريخ') + '، وفيها: ' + [...Object.entries(c.by).filter(([, v]) => v.file).map(([k, v]) => (AR[k] || k) + ' ' + v.file), ...(c.assets ? ['صور وملفات ' + c.assets] : [])].join('، ') + '.');
+    if (mode === 'replace') L.push('كل البيانات هترجع لحالة النسخة دي بالظبط:', '• ' + c.changed + ' سجل هيرجع لشكله القديم' + (c.newer ? '، منهم ' + c.newer + ' اتعدّلوا بعد النسخة' : '') + '.', '• ' + c.onlyHere + ' سجل موجودين دلوقتي ومش في النسخة هيتشالوا.', '• ' + c.fresh + ' سجل ناقصين هيرجعوا.');
+    else if (mode === 'merge') L.push('• ' + c.fresh + ' سجل ناقصين هيتضافوا.', '• ' + c.changed + ' سجل مختلفين هياخدوا كلام الملف' + (c.newer ? '، منهم ' + c.newer + ' اتعدّلوا بعد الملف وتعديلهم هيضيع' : '') + '.', '• ' + c.onlyHere + ' سجل مش في الملف هيفضلوا زي ما هم.');
+    else L.push(c.docs ? '• ' + c.fresh + ' سجل ناقصين هيتضافوا.' : '• الصور والملفات الناقصة بس هتتضاف.', '• مفيش أي حاجة موجودة دلوقتي هتتغيّر' + (c.changed ? '، حتى الـ' + c.changed + ' سجل المختلفين عن الملف' : '') + '.');
+    if (c.missingFiles) L.push('تنبيه: ' + c.missingFiles + ' صورة أو ملف مذكورين في النسخة ومش موجودين.');
+    L.push('', 'قبل أي تغيير هتتحفظ نسخة من بياناتك الحالية على السيرفر. تكمّل؟');
+    if (!confirm(L.join('\n'))) { say(m, 'محصلش أي تغيير.', true); return; }
+    say(m, 'بيرجّع البيانات…', true);
+    const r = await send(url + '?mode=' + mode, body);
+    say(m, 'تمام. ' + (Object.entries(r.counts).filter(([, v]) => v).map(([k, v]) => (AR[k] || k) + ' ' + v).join('، ') || 'مكانش فيه حاجة ناقصة') + '.' + (r.missingFiles ? ' فيه ' + r.missingFiles + ' صورة أو ملف مش موجودين.' : ''), true);
+    loadSnaps();
+  } catch (err) { say(m, err.message); } finally { btn.disabled = false; }
+}
 $('#imp').addEventListener('click', async () => {
   const file = $('#impFile').files[0], m = $('#bMsg');
   if (!file) return say(m, 'اختار ملف الأول.');
-  let data; try { data = JSON.parse(await file.text()); } catch { return say(m, 'الملف ده مش JSON صالح.'); }
-  const replace = $('#impMode').value === 'replace';
-  if (replace && !confirm('ده هيمسح كل البيانات الحالية ويحط الملف مكانها. متأكد؟')) return;
-  say(m, 'بيستورد…', true);
-  try { const r = await api('/api/import', { collections: data.collections || data, assets: data.assets || [], replace });
-    const AR = { warehouses: 'مخازن', items: 'أصناف', moves: 'حركات', counts: 'جرود', invoices: 'فواتير بيع', purchases: 'فواتير شراء', parties: 'عملاء وموردين', payments: 'دفعات', inbox: 'جرد من اللينك', pictures: 'صور' };
-    say(m, 'اتستورد: ' + Object.entries(r.counts).map(([k, v]) => (AR[k] || k) + ' ' + v).join('، '), true); } catch (err) { say(m, err.message); }
+  let text;
+  try {
+    const head = new Uint8Array(await file.slice(0, 2).arrayBuffer());
+    text = head[0] === 0x1f && head[1] === 0x8b ? await new Response(file.stream().pipeThrough(new DecompressionStream('gzip'))).text() : await file.text();
+    JSON.parse(text);
+  } catch { return say(m, 'الملف ده مش نسخة احتياطية سليمة.'); }
+  bring('/api/import', text, $('#impMode').value, $('#imp'));
 });
 </script>
 </body>

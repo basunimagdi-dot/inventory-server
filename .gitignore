@@ -6,3 +6,8 @@ inventory-server-code.zip
 
 # Data files never go in this public repository
 *.json.gz.enc
+
+# Backups hold real data: never in this repository
+backups/
+inventory-backups/
+*.json.gz

@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { pool, migrate } from './lib/db.js';
-import { COLLECTIONS, ROLES, ROLE_NAMES, PREVIEW_REFUSAL, canRead, canReadCollection, writeRefusal, redact, protectHidden, orgsOf, mayUpload, mayReadPhotos } from './lib/rules.js';
+import { COLLECTIONS, ROLES, ROLE_NAMES, PREVIEW_REFUSAL, HIDDEN_FIELDS, canRead, canReadCollection, writeRefusal, redact, protectHidden, orgsOf, mayUpload, mayReadPhotos } from './lib/rules.js';
 import {
   COOKIE, cookieOptions, createSession, endSession, userFromRequest, ensureFirstAdmin,
   hashPassword, checkPassword, passwordProblem, loginBlocked, loginFailed, loginOk,
@@ -15,6 +15,7 @@ import {
 import { readImages, sampleEnabled, IMAGE_LIMITS } from './lib/sample.js';
 import { stocktakeTemplate, templateColumns } from './lib/xlsx.js';
 import { fillCodes } from './lib/codes.js';
+import { BackupError, writeBackup, listSnapshots, snapshotPath, readSnapshot, parseBackup, checkBackup, runImport, startNightly } from './lib/backup.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const pub = (f) => path.join(here, 'public', f);
@@ -170,6 +171,10 @@ app.post('/api/db/query', needUser, express.json({ limit: '50kb' }), wrap(async 
   const { collection, where = [], orderBy = null, limit = 0 } = req.body || {};
   checkCollection(collection);
   if (!canReadCollection(req.user, collection)) return res.json({ docs: [] });
+  // Filtering or sorting by a hidden number would give it away, even though it isn't in the answer.
+  if (req.user.role !== 'admin' && [...(Array.isArray(where) ? where : []).map((w) => w?.[0]), orderBy?.[0]].some((f) => HIDDEN_FIELDS.has(String(f)))) {
+    throw new HttpError(403, 'permission_denied', 'الأسعار والتكاليف للمدير العام بس.');
+  }
   const params = [collection];
   const conds = ['collection = $1'];
   if (!Array.isArray(where) || where.length > 6) throw new HttpError(400, 'invalid_argument', 'شرط غير صالح.');
@@ -319,7 +324,7 @@ async function linkFor(req) {
   return rows[0];
 }
 async function orkimWarehouses() {
-  const { rows } = await pool.query("SELECT id, data->>'name' AS name, data->>'org' AS org, data->'order' AS ord FROM docs WHERE collection = 'warehouses'");
+  const { rows } = await pool.query("SELECT id, data->>'name' AS name, data->>'org' AS org, data->'order' AS ord FROM docs WHERE collection = 'warehouses' AND data->>'archived' IS DISTINCT FROM 'true'");
   return rows.filter((r) => (r.org || 'orki') === 'orki').sort((a, b) => (Number(a.ord) || 0) - (Number(b.ord) || 0));
 }
 
@@ -336,7 +341,7 @@ app.get('/api/u/:token/template/:wh', wrap(async (req, res) => {
   const w = (await orkimWarehouses()).find((x) => x.id === req.params.wh && l.whs.includes(x.id));
   if (!w) throw new HttpError(404, 'not_found', 'المخزن ده مش في اللينك.');
   const { rows } = await pool.query(
-    "SELECT id, data FROM docs WHERE collection = 'items' AND data->>'type' = $1 AND coalesce(data->>'org', 'orki') = 'orki'", [w.id]);
+    "SELECT id, data FROM docs WHERE collection = 'items' AND data->>'type' = $1 AND coalesce(data->>'org', 'orki') = 'orki' AND data->>'archived' IS DISTINCT FROM 'true'", [w.id]);
   const file = stocktakeTemplate(rows.map((r) => ({ id: r.id, name: r.data.name, size: r.data.size, pkgSize: r.data.pkgSize, pkgUnit: r.data.pkgUnit, unit: r.data.unit, code: r.data.code })), templateColumns(w));
   res.set('Cache-Control', 'no-store').attachment('stocktake-template.xlsx').send(file);
 }));
@@ -356,6 +361,10 @@ app.post('/api/u/:token/send', express.json({ limit: '20kb' }), wrap(async (req,
   if (tooMany('ls:' + l.id, 40, 3600e3)) throw new HttpError(429, 'rate_limited', 'اتبعت جرد كتير الساعة دي. جرّب كمان شوية.');
   const { wh, date, by, note, files } = req.body || {};
   if (typeof wh !== 'string' || !l.whs.includes(wh)) throw new HttpError(400, 'invalid_argument', 'اختار المخزن.');
+  // A day of slack: the phone's clock may be a time zone ahead of the server.
+  const D = String(date ?? ''), dt = /^\d{4}-\d{2}-\d{2}$/.test(D) ? new Date(D + 'T00:00:00Z') : new Date(NaN);
+  if (Number.isNaN(+dt) || dt.toISOString().slice(0, 10) !== D || D < '2020-01-01') throw new HttpError(400, 'invalid_argument', 'راجع تاريخ الجرد.');
+  if (D > new Date(Date.now() + 86400e3).toISOString().slice(0, 10)) throw new HttpError(400, 'invalid_argument', 'تاريخ الجرد لسه مجاش. راجعه.');
   const ids = Array.isArray(files) ? [...new Set(files)] : [];
   if (!ids.length || ids.length > 1 || !ids.every((f) => typeof f === 'string' && ID_RE.test(f))) throw new HttpError(400, 'invalid_argument', 'ارفع ملف Excel بتاع الجرد الأول.');
   const { rows } = await pool.query(
@@ -364,7 +373,7 @@ app.post('/api/u/:token/send', express.json({ limit: '20kb' }), wrap(async (req,
   if (rows.length !== ids.length) throw new HttpError(400, 'invalid_argument', 'فيه ملف مترفعش كويس. ابعت تاني.');
   const byId = Object.fromEntries(rows.map((r) => [r.id, r]));
   const doc = {
-    wh, date: /^\d{4}-\d{2}-\d{2}$/.test(String(date)) ? date : new Date().toISOString().slice(0, 10),
+    wh, date: D,
     by: clean(by, 60) || l.label, note: clean(note, 300),
     files: ids.map((id) => ({ id, name: byId[id].name || '', mime: byId[id].mime, size: Number(byId[id].size) })),
     status: 'new', link: l.id, linkLabel: l.label, at: Date.now(),
@@ -425,7 +434,7 @@ app.post('/api/items/fill-codes', needUser, wrap(async (req, res) => {
     const { rows } = await client.query("SELECT id, data FROM docs WHERE collection = 'items' FOR UPDATE");
     const ids = new Set(whsList.map((w) => w.id));
     const all = rows.map((r) => ({ id: r.id, code: r.data.code, name: r.data.name, size: r.data.size,
-      type: (r.data.org || 'orki') === 'orki' && ids.has(r.data.type) ? r.data.type : null }));
+      type: (r.data.org || 'orki') === 'orki' && !r.data.archived && ids.has(r.data.type) ? r.data.type : null }));
     given = fillCodes(whsList, all);
     for (const g of given) {
       await client.query(
@@ -524,54 +533,41 @@ app.post('/api/users/:id', needAdmin, express.json({ limit: '10kb' }), wrap(asyn
   }
   res.json({ ok: true });
 }));
-app.get('/api/export', needAdmin, wrap(async (req, res) => {
-  const { rows } = await pool.query('SELECT collection, id, data FROM docs ORDER BY collection, id');
-  const out = { exportedAt: new Date().toISOString(), collections: {}, assets: [] };
-  for (const r of rows) (out.collections[r.collection] ||= []).push({ id: r.id, data: r.data });
-  const pics = await pool.query('SELECT id, mime, bytes FROM assets ORDER BY created_at');
-  for (const a of pics.rows) out.assets.push({ id: a.id, mime: a.mime, data: a.bytes.toString('base64') });
-  res.set('Content-Disposition', `attachment; filename="inventory-backup-${new Date().toISOString().slice(0, 10)}.json"`).json(out);
+// ---------- backups ----------
+const importBody = express.json({ limit: '200mb' });
+const asHttp = (fn) => wrap(async (req, res) => {
+  try { await fn(req, res); } catch (e) { if (e instanceof BackupError) throw new HttpError(400, 'invalid_argument', e.message); throw e; }
+});
+const noPreview = (req) => { if (req.user.previewing) throw new HttpError(403, 'permission_denied', PREVIEW_REFUSAL); };
+const logOp = (req, op, id = '*') => pool.query('INSERT INTO audit (username, collection, doc_id, op) VALUES ($1,$2,$3,$4)', [req.user.username, '*', id, op]);
+app.get('/api/export', needAdmin, asHttp(async (req, res) => {
+  noPreview(req);
+  res.set({ 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', 'Content-Disposition': `attachment; filename="inventory-backup-${new Date().toISOString().slice(0, 10)}.json"` });
+  try { await writeBackup(res); res.end(); await logOp(req, 'export'); } catch (e) { if (!res.headersSent) throw e; console.error('export:', e.message); res.destroy(); }
 }));
-app.post('/api/import', needAdmin, express.json({ limit: '60mb' }), wrap(async (req, res) => {
-  const { collections, replace, assets = [] } = req.body || {};
-  if (!isPlain(collections)) throw new HttpError(400, 'invalid_argument', 'الملف مش بالشكل المتوقع.');
-  const counts = {};
-  const client = await pool.connect();
-  try {
-    await client.query('BEGIN');
-    if (replace) await client.query('DELETE FROM docs');
-    for (const [c, list] of Object.entries(collections)) {
-      checkCollection(c);
-      if (!Array.isArray(list)) throw new HttpError(400, 'invalid_argument', 'الملف مش بالشكل المتوقع.');
-      for (const d of list) {
-        checkId(d?.id);
-        if (!isPlain(d.data)) throw new HttpError(400, 'invalid_argument', 'الملف مش بالشكل المتوقع.');
-        await client.query(
-          `INSERT INTO docs (collection, id, data, updated_by) VALUES ($1,$2,$3,$4)
-           ON CONFLICT (collection, id) DO UPDATE SET data = EXCLUDED.data, updated_at = now(), updated_by = EXCLUDED.updated_by`,
-          [c, d.id, d.data, req.user.username]);
-      }
-      counts[c] = list.length;
-    }
-    if (!Array.isArray(assets)) throw new HttpError(400, 'invalid_argument', 'الملف مش بالشكل المتوقع.');
-    for (const a of assets) {
-      checkId(a?.id);
-      if (!/^image\/[a-z+.-]+$/.test(a.mime || '') || typeof a.data !== 'string') throw new HttpError(400, 'invalid_argument', 'صورة غير صالحة في الملف.');
-      await client.query('INSERT INTO assets (id, mime, bytes, created_by) VALUES ($1,$2,$3,$4) ON CONFLICT (id) DO NOTHING',
-        [a.id, a.mime, Buffer.from(a.data, 'base64'), req.user.username]);
-    }
-    if (assets.length) counts.pictures = assets.length;
-    await client.query('INSERT INTO audit (username, collection, doc_id, op) VALUES ($1,$2,$3,$4)', [req.user.username, '*', '*', replace ? 'import-replace' : 'import']);
-    await client.query('COMMIT');
-  } catch (e) {
-    await client.query('ROLLBACK').catch(() => {});
-    throw e;
-  } finally {
-    client.release();
-  }
-  for (const c of Object.keys(counts)) broadcast(c);
-  res.json({ ok: true, counts });
+// The automatic copies kept on the server, and when the owner last downloaded one.
+app.get('/api/backups', needAdmin, asHttp(async (req, res) => {
+  const { rows } = await pool.query("SELECT max(at) AS at FROM audit WHERE op = 'export'");
+  res.set('Cache-Control', 'no-store').json({ list: listSnapshots(), lastDownload: rows[0].at });
 }));
+app.get('/api/backups/:name', needAdmin, asHttp(async (req, res) => {
+  noPreview(req);
+  const p = snapshotPath(req.params.name);
+  await logOp(req, 'export');
+  res.set('Cache-Control', 'no-store').download(p, req.params.name);
+}));
+// check = say what would happen; without it the import runs, after saving a copy of the current data.
+async function importRoute(req, res, raw, mode) {
+  noPreview(req);
+  const b = parseBackup(raw);
+  if (req.query.check) return res.json(await checkBackup(b));
+  const { missingFiles } = await checkBackup(b);
+  const { counts, saved } = await runImport(b, mode, req.user.username);
+  for (const c of COLLECTIONS) broadcast(c);
+  res.json({ ok: true, counts, saved, missingFiles });
+}
+app.post('/api/import', needAdmin, importBody, asHttp((req, res) => importRoute(req, res, req.body, String(req.query.mode || 'missing'))));
+app.post('/api/backups/:name/restore', needAdmin, asHttp((req, res) => importRoute(req, res, readSnapshot(req.params.name), 'replace')));
 
 // ---------- errors ----------
 app.use((req, res) => res.status(404).json({ code: 'not_found', message: 'مش موجود.' }));
@@ -588,4 +584,5 @@ const port = Number(process.env.PORT) || 8080;
 const host = process.env.HOST || '0.0.0.0';
 await migrate();
 await ensureFirstAdmin();
+startNightly();
 app.listen(port, host, () => console.log(`Listening on ${host}:${port}`));
