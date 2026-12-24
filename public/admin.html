@@ -275,9 +275,9 @@ $('#newL').addEventListener('submit', async (e) => {
 // ---------- the log ----------
 let lgBefore = 0, lgW = {};
 const LF = { name: 'الاسم', size: 'الحجم', code: 'الكود', barcode: 'الباركود', type: 'التصنيف', unit: 'الوحدة', min: 'الحد الأدنى', cost: 'التكلفة', price: 'سعر البيع', pkgSize: 'وزن العبوة', pkgUnit: 'وحدة الوزن', photo: 'الصورة', archived: 'محذوف',
-  stock: 'الرصيد', phone: 'التليفون', opening: 'رصيد أول المدة', note: 'ملاحظة', chqStatus: 'حالة الشيك', status: 'الحالة', profit: 'الربح', total: 'الإجمالي', lines: 'الأرقام', holder: 'صاحب المكان', aliases: 'أسماء تانية', keep: 'سيبه برصيده', summary: 'ملخص', partyName: 'الاسم', gone: 'اتصفّر' };
+  stock: 'الرصيد', phone: 'التليفون', opening: 'رصيد أول المدة', note: 'ملاحظة', chqStatus: 'حالة الشيك', status: 'الحالة', profit: 'الربح', total: 'الإجمالي', lines: 'الأرقام', holder: 'صاحب المكان', aliases: 'أسماء تانية', keep: 'سيبه برصيده', summary: 'ملخص', partyName: 'الاسم', gone: 'اتصفّر', voidReason: 'سبب الإلغاء', chqDate: 'تاريخ الصرف أو الارتداد', amount: 'المبلغ', ref: 'البيان' };
 const LC = { items: 'صنف', moves: 'حركة', invoices: 'فاتورة بيع', purchases: 'فاتورة شراء', payments: 'دفعة', parties: 'عميل أو مورد', counts: 'جرد', warehouses: 'مخزن', inbox: 'جرد من اللينك' };
-const LSKIP = new Set(['costLog', 'costBefore', 'voidAt', 'voidBy', 'appliedAt', 'appliedBy', 'chqAt', 'doneAt', 'doneBy', 'v', 'system', 'after', 'reviewed', 'flags', 'extra', 'nopair', 'replies', 'priceBefore', 'photos', 'count']);
+const LSKIP = new Set(['costLog', 'costBefore', 'voidAt', 'voidBy', 'appliedAt', 'appliedBy', 'chqAt', 'doneAt', 'doneBy', 'v', 'system', 'after', 'reviewed', 'flags', 'extra', 'nopair', 'replies', 'priceBefore', 'photos', 'count', 'docId', 'wasDoc', 'convTo', 'convFrom', 'conv', 'cust', 'party']);
 const LV = { ok: 'شغالة', void: 'ملغاة', draft: 'مسودة', applied: 'معتمد', pending: 'معلّق', collected: 'اتصرف', bounced: 'مرتد', new: 'جديد', done: 'اتعمل منه مسودة', dismissed: 'اتشال' };
 const lv = (v) => (v == null || v === '' ? 'فاضي' : v === true ? 'أيوه' : v === false ? 'لأ' : typeof v === 'number' ? v.toLocaleString('en-US', { maximumFractionDigits: 3 }) : Array.isArray(v) ? v.length + ' سطر' : typeof v === 'object' ? '…' : LV[v] || lgW[v] || String(v).slice(0, 80));
 function lgLines(x) {

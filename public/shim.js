@@ -46,37 +46,45 @@
       delete: () => post('/api/db/write', { op: 'delete', collection: col, id }).then(() => {}),
     };
   }
-  function query(col, where, order, lim) {
+  function query(col, where, order, lim, more) {
     const run = async () => {
-      const r = await post('/api/db/query', { collection: col, where, orderBy: order, limit: lim });
+      const r = await post('/api/db/query', Object.assign({ collection: col, where, orderBy: order, limit: lim }, more));
       const docs = r.docs.map((d) => snapDoc(d.id, d.data));
       return { docs, size: docs.length, empty: !docs.length, metadata: { fromCache: false }, forEach: (f) => docs.forEach(f) };
     };
     return {
-      where: (f, op, v) => query(col, where.concat([[f, op, v]]), order, lim),
-      orderBy: (f, dir) => query(col, where, [f, dir || 'asc'], lim),
-      limit: (n) => query(col, where, order, n),
+      where: (f, op, v) => query(col, where.concat([[f, op, v]]), order, lim, more),
+      orderBy: (f, dir) => query(col, where, [f, dir || 'asc'], lim, more),
+      limit: (n) => query(col, where, order, n, more),
+      org: (o) => query(col, where, order, lim, Object.assign({}, more, { org: o })),
+      recent: (n) => query(col, where, order, lim, Object.assign({}, more, { recent: n })),
       get: run,
       doc: (id) => docRef(col, id || genId()),
       add: async (data) => { const r = await post('/api/db/write', { op: 'add', collection: col, data }); return docRef(col, r.id); },
-      onSnapshot(next, error) {
-        let alive = true, busy = false, again = false, timer = null;
-        const refresh = async () => {
-          if (!alive) return;
-          if (busy) { again = true; return; }
-          busy = true;
-          try { const s = await run(); if (alive) next(s); }
-          catch (e) { if (alive && error) error(e); }
-          finally { busy = false; if (again && alive) { again = false; refresh(); } }
-        };
-        const soon = () => { clearTimeout(timer); timer = setTimeout(refresh, 120); };
-        if (!subs.has(col)) subs.set(col, new Set());
-        subs.get(col).add(soon);
-        refresh();
-        return () => { alive = false; clearTimeout(timer); subs.get(col).delete(soon); };
-      },
+      onSnapshot: (next, error) => watch([col], run, next, error),
     };
   }
+  // Runs a read now, and again whenever one of these collections changes. Returns the function that stops it.
+  function watch(cols, run, next, error) {
+    let alive = true, busy = false, again = false, timer = null;
+    const refresh = async () => {
+      if (!alive) return;
+      if (busy) { again = true; return; }
+      busy = true;
+      try { const s = await run(); if (alive) next(s); }
+      catch (e) { if (alive && error) error(e); else if (alive) { clearTimeout(timer); timer = setTimeout(refresh, 5000); } }
+      finally { busy = false; if (again && alive) { again = false; refresh(); } }
+    };
+    const soon = () => { clearTimeout(timer); timer = setTimeout(refresh, 120); };
+    for (const c of cols) { if (!subs.has(c)) subs.set(c, new Set()); subs.get(c).add(soon); }
+    refresh();
+    return () => { alive = false; clearTimeout(timer); for (const c of cols) subs.get(c).delete(soon); };
+  }
+  // Golden Wave's figures over all its invoices and payments: worked out on the server (lib/gw.js).
+  const gw = {
+    read: (what, data) => post('/api/gw', Object.assign({ what }, data)),
+    watch: (what, data, cols, next) => watch(cols, () => gw.read(what, data()), next),
+  };
   const db = { collection: (c) => query(c, [], null, 0), doc: (p) => { const [c, id] = String(p).split('/'); return docRef(c, id); } };
 
   // Live updates from other phones and computers.
@@ -177,7 +185,7 @@
     },
   };
 
-  const services = { db, ops, downloads, assets, sample };
+  const services = { db, ops, gw, downloads, assets, sample };
   window.claude = { use: async (name) => services[name] || null };
 
   // ---------- preview: the general manager sees the app as someone else ----------

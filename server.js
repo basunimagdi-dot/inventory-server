@@ -17,6 +17,7 @@ import { stocktakeTemplate, templateColumns } from './lib/xlsx.js';
 import { fillCodes } from './lib/codes.js';
 import { LOCK, inTx, logRow, newId, primeClock } from './lib/tx.js';
 import { OpError, runOp, settleOp } from './lib/ops.js';
+import { GW } from './lib/gw.js';
 import { BackupError, writeBackup, listSnapshots, snapshotPath, readSnapshot, parseBackup, checkBackup, runImport, startNightly, beforeUpgrade } from './lib/backup.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -171,7 +172,7 @@ app.get('/api/events', needUser, (req, res) => {
 });
 
 app.post('/api/db/query', needUser, express.json({ limit: '50kb' }), wrap(async (req, res) => {
-  const { collection, where = [], orderBy = null, limit = 0 } = req.body || {};
+  const { collection, where = [], orderBy = null, limit = 0, org = null, recent = 0 } = req.body || {};
   checkCollection(collection);
   if (!canReadCollection(req.user, collection)) return res.json({ docs: [] });
   // Filtering or sorting by a hidden number would give it away, even though it isn't in the answer.
@@ -186,6 +187,19 @@ app.post('/api/db/query', needUser, express.json({ limit: '50kb' }), wrap(async 
     if (!FIELD_RE.test(String(f)) || !['==', '>=', '<=', '>', '<'].includes(op)) throw new HttpError(400, 'invalid_argument', 'شرط غير صالح.');
     params.push(f, JSON.stringify(v ?? null));
     conds.push(`data -> $${params.length - 1} ${op === '==' ? '=' : op} $${params.length}::jsonb`);
+  }
+  // org: movements of one company only, so a stocktake in the factory doesn't push Golden Wave's out of the latest ones
+  if (org && collection === 'moves') {
+    const wo = await warehouseOrgs(), known = Object.keys(wo);
+    params.push(known.filter((id) => wo[id] === org), known, org);
+    const n = params.length; // a warehouse that is gone for good is placed by its item
+    conds.push(`(data->>'wh' = ANY($${n - 2}) OR (NOT data->>'wh' = ANY($${n - 1}) AND data->>'itemId' IN (SELECT i.id FROM docs i WHERE i.collection = 'items' AND coalesce(i.data->>'org','orki') = $${n})))`);
+  }
+  // recent: every draft, the last approved stocktake of each warehouse, and the latest ones
+  if (collection === 'counts' && Number(recent) > 0) {
+    params.push(Math.min(Math.floor(Number(recent)), 5000));
+    conds.push(`(data->>'status' = 'draft' OR id IN (SELECT DISTINCT ON (c.data->>'wh') c.id FROM docs c WHERE c.collection = 'counts' AND c.data->>'status' = 'applied' ORDER BY c.data->>'wh', c.data->>'date' DESC, c.data->'at' DESC)
+      OR id IN (SELECT c.id FROM docs c WHERE c.collection = 'counts' ORDER BY c.data->>'date' DESC, c.data->'at' DESC LIMIT $${params.length}))`);
   }
   let sql = `SELECT id, data FROM docs WHERE ${conds.join(' AND ')}`;
   if (orderBy) {
@@ -235,6 +249,14 @@ app.post('/api/db/write', needUser, express.json({ limit: '2mb' }), wrap(async (
   });
   broadcast(collection);
   res.json({ id });
+}));
+
+// Golden Wave's balances, statements and reports, over all its invoices and payments (lib/gw.js).
+app.post('/api/gw', needUser, express.json({ limit: '10kb' }), wrap(async (req, res) => {
+  const what = req.body?.what;
+  if (!Object.hasOwn(GW, what)) throw new HttpError(400, 'invalid_argument', 'طلب غير صالح.');
+  if (req.user.role !== 'admin') throw new HttpError(403, 'permission_denied', 'حسابات جولدن ويف للمدير العام بس.');
+  res.json(await GW[what](req.body));
 }));
 
 // The app's actions: checked, calculated and saved here in one step (lib/ops.js).
