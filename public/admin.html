@@ -156,7 +156,7 @@ let WH = [], USERS = [], permFor = null;
 const roleOptions = (sel) => ROLE_ORDER.map((k) => `<option value="${k}" ${k === sel ? 'selected' : ''}>${ROLES[k]}</option>`).join('');
 // The other roles work on Orkim alone until the owner decides what an employee of Golden Wave may do.
 const COMPANY = '<b>الشركة</b><div class="chips"><label><input type="checkbox" checked disabled>مصنع أوركيم</label></div><span class="scopetxt">جولدن ويف للمدير العام بس، لحد ما تحدد صلاحيات موظفها.</span>';
-const orgsOf = (scope) => (Array.isArray(scope?.orgs) ? scope.orgs : Object.keys(ORG_NAMES));
+const orgsOf = (scope) => (Array.isArray(scope?.companies) ? scope.companies : Object.keys(ORG_NAMES));
 const orgText = (u) => (u.role !== 'admin' ? ORG_NAMES.orki : orgsOf(u.scope).length > 1 ? 'الشركتين' : ORG_NAMES[orgsOf(u.scope)[0]] || '');
 function scopeHTML(role, scope, prefix) {
   scope = scope || {};
@@ -167,13 +167,14 @@ function scopeHTML(role, scope, prefix) {
   if (role === 'admin') return '<b>الشركة</b><div class="chips">' + Object.entries(ORG_NAMES).map(([k, v]) => `<label><input type="checkbox" name="${prefix}org" value="${k}" ${orgsOf(scope).includes(k) ? 'checked' : ''}>${v}</label>`).join('') + '</div>';
   return COMPANY;
 }
-const readScope = (box, prefix) => ({ warehouses: [...box.querySelectorAll(`input[name=${prefix}wh]:checked`)].map((i) => i.value), orgs: [...box.querySelectorAll(`input[name=${prefix}org]:checked`)].map((i) => i.value) });
+const readScope = (box, prefix) => ({ warehouses: [...box.querySelectorAll(`input[name=${prefix}wh]:checked`)].map((i) => i.value), companies: [...box.querySelectorAll(`input[name=${prefix}org]:checked`)].map((i) => i.value) });
 function scopeText(u) {
   if (u.role === 'keeper') { const ws = u.scope?.warehouses || []; return ws.length ? 'المخازن: ' + ws.map((id) => (WH.find((w) => w.id === id) || {}).name || id).join('، ') : 'كل مخازن أوركيم'; }
   if (u.role === 'admin' && orgsOf(u.scope).length < 2) return 'كل حاجة في ' + orgText(u) + ' بس، بأسعارها وتكاليفها';
   return { admin: 'كل حاجة', wh_manager: 'كل مخازن أوركيم', viewer: 'يتابع كميات مخازن أوركيم' }[u.role] || '';
 }
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const NO_ORG = 'اختار شركة واحدة على الأقل.', noOrg = (role, scope) => role === 'admin' && !scope.companies.length;
 async function api(url, data, method) {
   let r;
   const blob = data instanceof Blob;
@@ -194,10 +195,13 @@ const once = (fn) => { let on = false; return async (e) => {
 function say(el, text, ok) { el.textContent = text; el.className = 'msg ' + (ok ? 'good' : 'bad'); }
 
 let me = null, pwFor = null;
+try { new BroadcastChannel('account').postMessage(1); } catch { /* old browser */ } // the app's open pages look again at whose account this is
 async function loadUsers() {
   const { users, me: myId, roles, warehouses } = await api('/api/users');
   ROLES = roles || ROLES; WH = warehouses || []; USERS = users;
-  $('#nuRole').innerHTML = roleOptions($('#nuRole').value || 'keeper'); $('#nuScope').innerHTML = scopeHTML($('#nuRole').value, {}, 'nu');
+  // what is already ticked for a new user stays, also when the list is read again after something else was saved
+  const typed = $('#nuScope').innerHTML ? readScope($('#nuScope'), 'nu') : {};
+  $('#nuRole').innerHTML = roleOptions($('#nuRole').value || 'keeper'); $('#nuScope').innerHTML = scopeHTML($('#nuRole').value, typed, 'nu');
   $('#users').innerHTML = users.map((u) => `<div class="u"><div><b>${esc(u.name || u.username)}</b><span class="tag">${ROLES[u.role]}</span><span class="tag">${orgText(u)}</span>${u.active ? '' : '<span class="tag off">موقوف</span>'}
     <small dir="ltr" style="text-align:right">${esc(u.username)}</small><span class="scopetxt">${esc(scopeText(u))}</span></div>
     <div class="acts">${u.id === myId ? '<small>حسابك</small>' : `
@@ -227,15 +231,18 @@ $('#permX').addEventListener('click', () => $('#permDlg').close());
 $('#permRole').addEventListener('change', () => { $('#permScope').innerHTML = scopeHTML($('#permRole').value, permFor?.role === $('#permRole').value ? permFor.scope : {}, 'pm'); });
 $('#nuRole').addEventListener('change', () => { $('#nuScope').innerHTML = scopeHTML($('#nuRole').value, {}, 'nu'); });
 $('#permF').addEventListener('submit', once(async (e) => {
-  try { await api('/api/users/' + permFor.id, { role: $('#permRole').value, scope: readScope($('#permScope'), 'pm') }); $('#permDlg').close(); say($('#uMsg'), 'اتحفظت الصلاحيات. المستخدم هيحتاج يدخل تاني.', true); loadUsers(); }
+  const role = $('#permRole').value, scope = readScope($('#permScope'), 'pm');
+  if (noOrg(role, scope)) { $('#permErr').textContent = NO_ORG; return; }
+  try { const r = await api('/api/users/' + permFor.id, { role, scope }); $('#permDlg').close(); say($('#uMsg'), r.same ? 'مفيش حاجة اتغيّرت في صلاحياته.' : 'اتحفظت الصلاحيات. المستخدم هيحتاج يدخل تاني.', true); loadUsers(); }
   catch (err) { $('#permErr').textContent = err.message; }
 }));
 $('#pwDlgF').addEventListener('submit', once(async (e) => {
   try { await api('/api/users/' + pwFor, { password: $('#pwDlgIn').value }); $('#pwDlg').close(); say($('#uMsg'), 'اتغيّرت كلمة السر. ابعتها للموظف بنفسك.', true); } catch (err) { $('#pwDlgErr').textContent = err.message; }
 }));
 $('#newU').addEventListener('submit', once(async (e) => {
-  const f = e.target;
-  try { await api('/api/users', { name: f.name.value, username: f.username.value, role: f.role.value, scope: readScope($('#nuScope'), 'nu'), password: f.password.value }); f.reset(); $('#nuScope').innerHTML = scopeHTML($('#nuRole').value, {}, 'nu'); say($('#uMsg'), 'المستخدم اتضاف.', true); loadUsers(); } catch (err) { say($('#uMsg'), err.message); }
+  const f = e.target, role = f.role.value, scope = readScope($('#nuScope'), 'nu');
+  if (noOrg(role, scope)) { say($('#uMsg'), NO_ORG); return; }
+  try { await api('/api/users', { name: f.name.value, username: f.username.value, role, scope, password: f.password.value }); f.reset(); $('#nuRole').value = 'keeper'; $('#nuScope').innerHTML = scopeHTML('keeper', {}, 'nu'); say($('#uMsg'), 'المستخدم اتضاف.', true); loadUsers(); } catch (err) { say($('#uMsg'), err.message); }
 }));
 $('#pwF').addEventListener('submit', once(async (e) => {
   const f = e.target;

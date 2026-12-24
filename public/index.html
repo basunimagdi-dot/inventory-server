@@ -586,6 +586,7 @@ const orgCounts=()=>counts.filter(inOrg);
 const monthKey=()=>today().slice(0,7);
 /* popover: the only way to show it above an open window */
 const toast=m=>{const t=$('#toast');clearTimeout(toast.t);clearTimeout(toast.h);if(t.showPopover){try{t.hidePopover();t.showPopover()}catch{}}t.textContent=m;t.classList.add('on');toast.t=setTimeout(()=>{t.classList.remove('on');if(t.hidePopover)toast.h=setTimeout(()=>{try{t.hidePopover()}catch{}},250)},Math.min(12000,Math.max(2800,String(m).length*70)))};
+window.appToast=toast;
 const setSt=(m,ok)=>{const s=$('#st');s.querySelector('span').textContent=m;s.classList.toggle('ok',!!ok)};
 const errTxt=e=>e&&e.msg?e.msg:e&&e.code==='quota_exceeded'?'امتلأت مساحة قاعدة البيانات.':e&&e.code==='invalid_argument'?'مش مسموح بالحفظ من الحساب ده.':'تعذّر الحفظ، حاول تاني.';
 const whName=id=>{const w=allWhs.find(w=>w.id===id);return w?w.name+(w.archived?' (محذوف)':''):'مخزن محذوف'};
@@ -1020,7 +1021,7 @@ function lsBack(more){const c=curCount;let n=0;for(const x of lsAll(c.id)){const
   lsPut();return n}
 /* sends what is left on this device for drafts that aren't open here */
 async function lsPush(){if(lsBusy||!ops||!lsOn()||netBad||!countsIn)return;lsBusy=true;try{for(const x of lsAll()){const{k,id,e,s}=x;if(curCount?.id===id)continue;if(lsLive(x)){lsWait();continue}let c=counts.find(x=>x.id===id),st=c?.status;
-    if(!c)try{st=(await ops.read('count.check',{id})).status}catch(x){if(x.status!==404)continue;st=''}
+    if(!c)try{st=(await ops.read('count.check',{id},true)).status}catch(x){if(x.status!==404&&x.status!==403)continue;st=''}
     const L=Object.entries(e.lines||{});if(st!=='draft'){await lostNote(L.concat(keepL(e.ans)),e,st);lsDrop(k);continue}if(!c)continue;
     const cv=i=>ceV(c.lines,i),L1=L.filter(([i,[,v]])=>cv(i)!==v),free=([i,[f]])=>cv(i)===f||isMine(id,i,cv(i),(e.t||{})[i]),send=L1.filter(free),keep=L1.filter(x=>!free(x)),rev=e.rev||{},ans=ansNew(e.ans,c,id).o,an=Object.keys(ans).length,ln=Object.fromEntries(send.map(([i,[,v]])=>[i,[cv(i),v]]));
     try{if(send.length||an||Object.keys(rev).length){mnPut(id,mnOf(ln,ans.keep),e.t,true);const r=await act('ls'+(++ceNo),'count.save',{id,lines:ln,ages:agesOf(ln,e.t),reviewed:rev,...ans});ceGot(id,r.v,ln,{reviewed:rev,...ans})}}catch{continue}
@@ -1029,7 +1030,7 @@ async function lsPush(){if(lsBusy||!ops||!lsOn()||netBad||!countsIn)return;lsBus
 const keepL=a=>Object.entries((a||{}).keep||{}).map(([id,[,v]])=>[id,[null,v?'«سيبه برصيده»':'«صفّره»']]);
 /* the stocktake was approved or deleted elsewhere before these numbers got there: say which, once */
 async function lostNote(L,e,st){if(!L.length)return;while($('#askDlg').open)await new Promise(r=>setTimeout(r,800));
-  await askMore('أرقام مدخلتش الجرد','جرد '+whName(e.wh)+' ('+dTxt(e.date)+') '+(st==='applied'?'اتعتمد':'اتحذف')+' من شاشة تانية قبل ما الأرقام دي تتحفظ فيه:\n'+L.slice(0,30).map(([id,[,v]])=>{const i=allItems.find(x=>x.id===id);return '• '+(i?iTx(i):'صنف')+': '+(typeof v==='string'?v:v==null?'من غير رقم':fmt(v))}).join('\n')+(L.length>30?'\n…':'')+(st==='applied'?'\nلو الرقم مهم عدّله من «تعديل الرصيد».':''),{ok:'فهمت'})}
+  const seen=st==='applied'||allWhs.some(w=>w.id===e.wh);await askMore('أرقام مدخلتش الجرد','جرد '+(seen?whName(e.wh)+' ':'')+'('+dTxt(e.date)+') '+(st==='applied'?'اتعتمد من شاشة تانية':seen?'اتحذف من شاشة تانية':'مبقاش متاح في حسابك')+' قبل ما الأرقام دي تتحفظ فيه:\n'+L.slice(0,30).map(([id,[,v]])=>{const i=allItems.find(x=>x.id===id);return '• '+(i?iTx(i):'صنف')+': '+(typeof v==='string'?v:v==null?'من غير رقم':fmt(v))}).join('\n')+(L.length>30?'\n…':'')+(st==='applied'?'\nلو الرقم مهم عدّله من «تعديل الرصيد».':''),{ok:'فهمت'})}
 let ceGone='';
 function ceLost(c){const b=curCount;if(b.status!=='draft'||b.id===ceGone)return;const L=Object.entries(ceDiff()).filter(([id,[,v]])=>!c||ceV(c.lines,id)!==v).concat(keepL(ansDiff()));clearTimeout(ceT);ceHold={};lsAll(b.id).forEach(x=>lsDrop(x.k));if(L.length&&lsOn())lostNote(L,b,c?.status)}
 const ceLeft=()=>!!curCount&&curCount.status==='draft'&&lsOn()&&(Object.keys(ceDiff()).some(k=>!(k in ceHold))||Object.keys(revDiff()).length>0||Object.keys(ansDiff()).length>0);

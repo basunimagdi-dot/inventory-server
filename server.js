@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { pool, migrate } from './lib/db.js';
-import { COLLECTIONS, ROLES, ROLE_NAMES, PREVIEW_REFUSAL, HIDDEN_FIELDS, canRead, canReadCollection, writeRefusal, redact, protectHidden, ORGS, orgsOf, isOwner, notYours, roleName, mayFinance, mayUpload, mayReadPhotos } from './lib/rules.js';
+import { COLLECTIONS, ROLES, ROLE_NAMES, PREVIEW_REFUSAL, HIDDEN_FIELDS, canRead, canReadCollection, writeRefusal, redact, protectHidden, ORGS, orgsOf, orgOf, isOwner, notYours, roleName, mayFinance, mayUpload, mayReadPhotos } from './lib/rules.js';
 import {
   COOKIE, cookieOptions, createSession, endSession, userFromRequest, ensureFirstAdmin,
   hashPassword, checkPassword, checkLogin, passwordProblem, loginTry, loginOk, rememberDevice, passwordTry, passwordOk, cleanLogins,
@@ -176,10 +176,11 @@ function stripDeletes(o) {
 
 // Live updates: every open page listens here and re-reads a collection when it changes.
 const listeners = new Map(); // open connection -> its user
-function broadcast(collection) {
+// orgs: the companies it changed in. The people of the other one aren't told.
+function broadcast(collection, orgs = ORGS) {
   if (collection === 'warehouses') whOrgs = null;
-  const msg = `data: ${JSON.stringify({ c: collection })}\n\n`;
-  for (const [res, user] of listeners) if (canReadCollection(user, collection)) res.write(msg);
+  const msg = `data: ${JSON.stringify({ c: collection })}\n\n`, of = [...orgs];
+  for (const [res, user] of listeners) if (canReadCollection(user, collection) && orgsOf(user).some((o) => of.includes(o))) res.write(msg);
 }
 app.get('/api/events', needUser, (req, res) => {
   res.set({ 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive', 'X-Accel-Buffering': 'no' });
@@ -265,22 +266,26 @@ app.post('/api/db/write', needUser, express.json({ limit: '2mb' }), wrap(async (
   if (op === 'add') id = newId();
   checkId(id);
   if (op !== 'delete' && !isPlain(data)) throw new HttpError(400, 'invalid_argument', 'بيانات غير صالحة.');
+  let orgs;
   await inTx(async (tx) => {
-    const before = structuredClone(await tx.get(collection, id));
+    const wo = await warehouseOrgs(tx.client), found = await tx.get(collection, id);
+    // a record of a company that isn't his gets the same answer as one that isn't there
+    const before = found && orgsOf(req.user).includes(orgOf(collection, found, wo)) ? structuredClone(found) : null;
     let after = null;
     if (op === 'update') {
       if (!before) throw new HttpError(404, 'not_found', 'البيان ده مش موجود.');
       after = deepMerge(structuredClone(before), data);
     } else if (op !== 'delete') after = stripDeletes(data);
     after = protectHidden(req.user, collection, before, after);
-    const refusal = writeRefusal(req.user, collection, before, after, await warehouseOrgs(tx.client), id);
+    const refusal = writeRefusal(req.user, collection, before, after, wo, id);
     if (refusal) throw new HttpError(403, 'permission_denied', refusal);
+    orgs = [before, after].filter(Boolean).map((d) => orgOf(collection, d, wo));
     tx.put(collection, id, after);
     const changes = tx.changes();
     await tx.flush(req.user.username);
     if (changes.length) await logRow(tx.client, req.user.username, { c: collection, id, op, label: collection === 'items' ? 'تعديل صنف: ' + (after.name || '') : after.status === 'dismissed' ? 'شال جرد وصل من اللينك' : '', changes });
   });
-  broadcast(collection);
+  broadcast(collection, orgs);
   res.json({ id });
 }));
 
@@ -302,8 +307,8 @@ app.get('/api/finance/state', (req, res) => res.set('Cache-Control', 'no-store')
 
 // The app's actions: checked, calculated and saved here in one step (lib/ops.js).
 app.post('/api/op', needUser, express.json({ limit: '5mb' }), wrap(async (req, res) => {
-  const { result, touched } = await runOp(req.user, req.body || {});
-  for (const c of touched) broadcast(c);
+  const { result, touched, orgs } = await runOp(req.user, req.body || {});
+  for (const c of touched) broadcast(c, orgs);
   res.json(result);
 }));
 app.post('/api/op/settle', needUser, express.json({ limit: '10kb' }), wrap(async (req, res) => res.json(await settleOp(req.user, req.body?.opId))));
@@ -454,7 +459,7 @@ app.post('/api/u/:token/send', express.json({ limit: '20kb' }), wrap(async (req,
   await pool.query('INSERT INTO docs (collection, id, data, updated_at, updated_by) VALUES ($1,$2,$3, now(), $4)', ['inbox', id, doc, who]);
   await logRow(pool, who, { c: 'inbox', id, op: 'add', label: 'بعت جرد من اللينك: ' + (names[wh] || '') + ' · ' + D + ' · ' + doc.by });
   await pool.query('UPDATE upload_links SET last_used = now() WHERE id = $1', [l.id]);
-  broadcast('inbox');
+  broadcast('inbox', ['orki']);
   res.json({ ok: true });
 }));
 
@@ -529,7 +534,7 @@ app.post('/api/items/fill-codes', needUser, wrap(async (req, res) => {
     await client.query('ROLLBACK').catch(() => {});
     throw e;
   } finally { client.release(); }
-  if (given.length) broadcast('items');
+  if (given.length) broadcast('items', ['orki']);
   const byWh = {};
   for (const g of given) byWh[g.wh] = (byWh[g.wh] || 0) + 1;
   res.json({ done: given.length, byWh: whsList.filter((w) => byWh[w.id]).map((w) => ({ name: w.name, n: byWh[w.id], first: given.find((g) => g.wh === w.id).code })) });
@@ -546,7 +551,7 @@ app.post('/api/preview', needAdmin, express.json({ limit: '10kb' }), wrap(async 
     preview = { role: u.role, scope: u.scope || {}, name: u.name || u.username };
   } else {
     if (!ROLES.includes(role)) throw new HttpError(400, 'invalid_argument', 'اختار دور.');
-    preview = { role, scope: role === 'admin' ? adminScope({ orgs }) : {}, name: '' };
+    preview = { role, scope: role === 'admin' ? adminScope({ companies: orgs }) : {}, name: '' };
     if (isOwner(preview)) throw new HttpError(400, 'invalid_argument', 'اختار دور.');
     preview.name = roleName(preview);
   }
@@ -561,16 +566,16 @@ app.post('/api/preview/stop', needUser, wrap(async (req, res) => {
 // ---------- admin: users, export, import ----------
 // One company or both, for a general manager. Both is written as nothing, as it was before companies could be chosen.
 function adminScope(s) {
-  if (s.orgs === undefined) return {};
-  const orgs = Array.isArray(s.orgs) ? ORGS.filter((o) => s.orgs.includes(o)) : [];
-  if (!orgs.length) throw new HttpError(400, 'invalid_argument', 'اختار شركة واحدة على الأقل.');
-  return orgs.length === ORGS.length ? {} : { orgs };
+  if (s.companies === undefined) return {};
+  const companies = Array.isArray(s.companies) ? ORGS.filter((o) => s.companies.includes(o)) : [];
+  if (!companies.length) throw new HttpError(400, 'invalid_argument', 'اختار شركة واحدة على الأقل.');
+  return companies.length === ORGS.length ? {} : { companies };
 }
 // Keeps only what applies to the role: companies for a general manager, warehouses for a storekeeper.
 async function cleanScope(role, scope) {
   const s = scope && typeof scope === 'object' ? scope : {};
   if (role === 'admin') return adminScope(s);
-  if (Array.isArray(s.orgs) && s.orgs.includes('gw')) throw new HttpError(400, 'invalid_argument', 'جولدن ويف للمدير العام بس دلوقتي. صلاحيات موظف جولدن ويف لسه متحددتش.');
+  if (Array.isArray(s.companies) && s.companies.includes('gw')) throw new HttpError(400, 'invalid_argument', 'جولدن ويف للمدير العام بس دلوقتي. صلاحيات موظف جولدن ويف لسه متحددتش.');
   if (role === 'keeper') {
     const ids = Array.isArray(s.warehouses) ? s.warehouses.map(String) : [];
     const { rows } = await pool.query("SELECT id FROM docs WHERE collection = 'warehouses' AND COALESCE(data->>'org','orki') = 'orki' AND id = ANY($1)", [ids]);
@@ -617,11 +622,12 @@ app.post('/api/users', needAdmin, express.json({ limit: '10kb' }), wrap(async (r
 app.post('/api/users/:id', needAdmin, express.json({ limit: '10kb' }), wrap(async (req, res) => {
   const id = Number(req.params.id);
   const { name, role, active, password, scope } = req.body || {};
-  if (id === req.user.id && (active === false || (role && role !== 'admin') || scope?.orgs !== undefined)) throw new HttpError(400, 'invalid_argument', 'مينفعش توقف حسابك، ولا تشيل منه صلاحية المدير أو شركة من الشركتين.');
+  if (id === req.user.id && (active === false || (role && role !== 'admin') || scope?.companies !== undefined)) throw new HttpError(400, 'invalid_argument', 'مينفعش توقف حسابك، ولا تشيل منه صلاحية المدير أو شركة من الشركتين.');
   if (role !== undefined && !ROLES.includes(role)) throw new HttpError(400, 'invalid_argument', 'دور غير صالح.');
   const old = (await pool.query('SELECT username, name, role, scope, active FROM users WHERE id = $1', [id])).rows[0];
   if (!old) throw new HttpError(404, 'not_found', 'المستخدم مش موجود.');
   const did = [];
+  let same = false;
   if (password !== undefined) {
     const p = passwordProblem(password, old.username);
     if (p) throw new HttpError(400, 'weak_password', p);
@@ -632,11 +638,13 @@ app.post('/api/users/:id', needAdmin, express.json({ limit: '10kb' }), wrap(asyn
   if (name !== undefined) { await pool.query('UPDATE users SET name = $1 WHERE id = $2', [String(name).slice(0, 80), id]); if (String(name) !== old.name) did.push('الاسم بقى ' + String(name).slice(0, 80)); }
   if (role !== undefined || scope !== undefined) {
     const r = role ?? old.role;
-    // a page opened before companies could be chosen doesn't send them: that must not open the other company to him
-    const s = r === 'admin' && old.role === 'admin' && scope?.orgs === undefined ? { orgs: old.scope?.orgs } : scope;
-    const now = { role: r, scope: await cleanScope(r, s) };
-    await changeRights(req, id, now);
-    did.push(roleName(now) !== roleName(old) ? 'الدور كان ' + (roleName(old) || old.role) + ' وبقى ' + roleName(now) : r === 'admin' ? '' : 'اتغيّرت مخازنه');
+    // a users page opened before companies could be chosen says nothing about them: that must not open the other one to him
+    const s = r === 'admin' && old.role === 'admin' && scope?.companies === undefined ? { companies: old.scope?.companies } : scope;
+    const now = { role: r, scope: await cleanScope(r, s) }, may = (u) => JSON.stringify([u.role, orgsOf(u), u.role === 'keeper' ? [...(u.scope?.warehouses || [])].sort() : 0]);
+    if (may(now) !== may(old)) { // saved without a change: he isn't signed out for nothing
+      await changeRights(req, id, now);
+      did.push(roleName(now) !== roleName(old) ? 'الدور كان ' + (roleName(old) || old.role) + ' وبقى ' + roleName(now) : 'اتغيّرت مخازنه');
+    } else same = true;
   }
   if (active !== undefined) {
     if (active) await pool.query('UPDATE users SET active = true WHERE id = $1', [id]);
@@ -645,7 +653,7 @@ app.post('/api/users/:id', needAdmin, express.json({ limit: '10kb' }), wrap(asyn
   }
   const said = did.filter(Boolean);
   if (said.length) await logRow(pool, req.user.username, { c: 'users', id: old.username, op: 'user', label: 'المستخدم ' + (old.name || old.username) + ': ' + said.join('، ') });
-  res.json({ ok: true });
+  res.json({ ok: true, same });
 }));
 // ---------- backups ----------
 const asHttp = (fn) => wrap(async (req, res) => {

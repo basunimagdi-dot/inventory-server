@@ -12,7 +12,7 @@
 
   const OUT = 'اتسجل خروجك من البرنامج. اللي كتبته لسه قدامك: افتح البرنامج في صفحة تانية وسجّل دخول، وارجع احفظ من هنا.';
   let signedOut = false;
-  function apiError(status, body) {
+  function apiError(status, body, quiet) {
     // Signed out. Once: with an unsaved invoice the browser asks before leaving, and he may stay and sign in from another page.
     if (status === 401 && !signedOut) { signedOut = true; location.href = '/login'; setTimeout(() => showNote(OUT), 400); }
     const e = new Error((body && body.message) || 'request failed');
@@ -20,20 +20,21 @@
     e.code = status === 403 ? 'invalid_argument' : (body && body.code) || 'unavailable';
     e.status = status; e.body = body || {};
     if (status === 401) e.msg = OUT; else if (body && body.message) e.msg = body.message;
-    if (status === 403 && body && body.message) setTimeout(() => showNote(body.message), 0);
+    if (status === 403 && body && body.message && !quiet) setTimeout(() => showNote(body.message), 0);
     return e;
   }
-  async function post(url, data, opts) {
+  // quiet: a refusal is left to the one who asked, nothing pops up
+  async function post(url, data, opts, quiet) {
     const r = await fetch(url, Object.assign({ method: 'POST', headers: H, body: JSON.stringify(data), credentials: 'same-origin' }, opts || {}));
     const body = await r.json().catch(() => null);
-    if (!r.ok) throw apiError(r.status, body);
+    if (!r.ok) throw apiError(r.status, body, quiet);
     signedOut = false;
     return body;
   }
   function showNote(msg) {
-    try { return toast(msg); } catch (e) {} // the page's own message, above any open window; it isn't there yet while the page loads
+    if (window.appToast) return window.appToast(msg); // the page's own message, above any open window; it isn't there yet while the page loads
     const t = document.getElementById('toast');
-    if (t) { t.textContent = msg; t.classList.add('on'); clearTimeout(showNote.t); showNote.t = setTimeout(() => t.classList.remove('on'), 4000); }
+    if (t) { if (t.showPopover) try { t.showPopover(); } catch (e) {} t.textContent = msg; t.classList.add('on'); clearTimeout(showNote.t); showNote.t = setTimeout(() => t.classList.remove('on'), 4000); }
   }
 
   // ---------- database (same shape the app already uses) ----------
@@ -73,7 +74,7 @@
   function watch(cols, run, next, error) {
     let alive = true, busy = false, again = false, timer = null;
     const refresh = async () => {
-      if (!alive) return;
+      if (!alive || other) return;
       if (busy) { again = true; return; }
       busy = true;
       try { const s = await run(); if (alive) next(s); }
@@ -96,17 +97,47 @@
   };
   const db = { collection: (c) => query(c, [], null, 0), doc: (p) => { const [c, id] = String(p).split('/'); return docRef(c, id); } };
 
+  // The browser has one signed-in account for all its tabs. When another tab signs in as someone else, or starts or leaves
+  // the preview, this page would go on with the old account's screens over the new one's answers, and look as if everything
+  // was deleted. It opens again as the new account; if something was typed here, it says so and waits, and goes on
+  // by itself when the first account is back.
+  let other = false, typed = false;
+  addEventListener('input', () => { typed = true; }, true);
+  const who = (m) => JSON.stringify([m.username, m.role, m.orgs, m.scope && m.scope.warehouses, m.previewing && m.previewing.name]);
+  async function sameAccount() {
+    let m = null;
+    try { const r = await fetch('/api/me', { credentials: 'same-origin', cache: 'no-store' }); if (r.ok) m = await r.json(); } catch (e) {} // no connection, or signed out: the reads say so
+    if (!m) return !other;
+    let bar = document.getElementById('pvbar');
+    if (who(m) === who(ME)) { try { sessionStorage.removeItem('openedAs'); } catch (e) {} if (other) { other = false; if (bar) bar.remove(); previewBanner(); } return true; }
+    if (other) return false;
+    other = true;
+    let again = false; // it opened again for this and is still the same account: don't go round in circles
+    try { again = sessionStorage.getItem('openedAs') === who(ME); sessionStorage.setItem('openedAs', who(ME)); } catch (e) {}
+    if (!typed && !again) { location.reload(); return false; }
+    if (!bar) bar = document.createElement('div');
+    bar.id = 'pvbar'; bar.setAttribute('role', 'alert');
+    bar.innerHTML = '<span>الحساب اتغيّر من صفحة تانية على نفس المتصفح. ' + (typed ? 'اللي كتبته هنا لسه متحفظش.' : '') + '</span><button type="button">حدّث الصفحة</button>';
+    bar.querySelector('button').addEventListener('click', () => location.reload());
+    if (!bar.parentNode) document.body.prepend(bar);
+    fitBar(bar);
+    return false;
+  }
+  async function readAll(only) { const was = other; if (await sameAccount() && (!only || was)) subs.forEach((set) => set.forEach((f) => f())); }
+  // every page that opens tells the others, so they don't wait until someone looks at them
+  try { const ch = new BroadcastChannel('account'); ch.onmessage = () => { readAll(true); }; ch.postMessage(1); } catch (e) {}
+
   // Live updates from other phones and computers.
   let es = null, wasDown = false;
   function listen() {
     es = new EventSource('/api/events');
     es.onmessage = (ev) => { try { const { c } = JSON.parse(ev.data); (subs.get(c) || []).forEach((f) => f()); } catch (e) {} };
-    es.onopen = () => { if (wasDown) { wasDown = false; subs.forEach((set) => set.forEach((f) => f())); window.dispatchEvent(new Event('live-up')); } };
+    es.onopen = async () => { if (wasDown) { wasDown = false; await readAll(); window.dispatchEvent(new Event('live-up')); } };
     // The page checks the connection on this and says so. After an error reply (a server restart) the browser gives up by itself.
     es.onerror = () => { wasDown = true; window.dispatchEvent(new Event('live-down')); if (es.readyState === 2) setTimeout(listen, 5000); };
   }
   listen();
-  document.addEventListener('visibilitychange', () => { if (!document.hidden) subs.forEach((set) => set.forEach((f) => f())); });
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) readAll(); });
 
   // ---------- actions (an invoice, a payment, a stocktake...) ----------
   // Every press of «حفظ» gets its own number. If the reply is lost, the same number is sent again, and the
@@ -142,7 +173,7 @@
       try { const r = await sure('/api/op', { op, opId: p.id, data }); pending.delete(key); return r; }
       catch (e) { if (!e.unknown) pending.delete(key); throw e; }
     },
-    read: (op, data) => { const stop = new AbortController(), t = setTimeout(() => stop.abort(), 30000); return post('/api/op', { op, data }, { signal: stop.signal }).finally(() => clearTimeout(t)); },
+    read: (op, data, quiet) => { const stop = new AbortController(), t = setTimeout(() => stop.abort(), 30000); return post('/api/op', { op, data }, { signal: stop.signal }, quiet).finally(() => clearTimeout(t)); },
     // Was there a save from this form whose reply never came? Asks the server, and closes it if it never arrived.
     settle: async (key) => {
       const p = pending.get(key); if (!p) return null;
@@ -208,14 +239,14 @@
     location.reload();
   }
   // a general manager of one company: 'orki' or 'gw' (nothing for the one who has both)
-  const one = (u) => (u.role === 'admin' && u.scope && Array.isArray(u.scope.orgs) && u.scope.orgs.length === 1 ? u.scope.orgs[0] : '');
+  const one = (u) => (u.role === 'admin' && u.scope && Array.isArray(u.scope.companies) && u.scope.companies.length === 1 ? u.scope.companies[0] : '');
   async function openPreviewPicker() {
     let users = [];
     try { const r = await fetch('/api/users', { credentials: 'same-origin' }); if (r.ok) users = (await r.json()).users.filter((u) => u.active && (u.role !== 'admin' || one(u))); } catch (e) {}
     const names = { wh_manager: 'مدير مخازن', keeper: 'أمين مخزن', viewer: 'متابع' };
     const roles = [...Object.entries(names).map(([k, v]) => [k, '', v, k === 'keeper' ? 'كل مخازن أوركيم' : 'أوركيم']), ['admin', 'orki', 'مدير عام', 'أوركيم بس'], ['admin', 'gw', 'مدير عام', 'جولدن ويف بس']];
     const dlg = document.createElement('dialog'); dlg.className = 'pvdlg';
-    dlg.innerHTML = '<h3>شوف البرنامج زي...</h3><p>هيتفتح البرنامج عندك بالظبط زي ما الشخص ده شايفه. ومفيش أي حاجة بتتحفظ وانت في المعاينة.</p>' +
+    dlg.innerHTML = '<h3>شوف البرنامج زي...</h3><p>هيتفتح البرنامج عندك بالظبط زي ما الشخص ده شايفه، ما عدا «التحليل المالي»: مبيتفتحش في المعاينة. ومفيش أي حاجة بتتحفظ وانت في المعاينة.</p>' +
       (users.length ? '<b>مستخدم معيّن</b><div class="pvl">' + users.map((u) => '<button type="button" data-u="' + u.id + '"><span></span><small>' + (names[u.role] || (one(u) === 'gw' ? 'مدير عام · جولدن ويف بس' : 'مدير عام · أوركيم بس')) + '</small></button>').join('') + '</div>' : '') +
       '<b>دور عام</b><div class="pvl">' + roles.map(([k, o, v, t]) => '<button type="button" data-r="' + k + '" data-o="' + o + '"><span>' + v + '</span><small>' + t + '</small></button>').join('') + '</div>' +
       '<p class="pverr"></p><div class="pvx"><button type="button" data-x>إلغاء</button></div>';
@@ -240,6 +271,9 @@
     bar.querySelector('i').textContent = ME.roleName && ME.roleName !== ME.previewing.name ? ' (' + ME.roleName + ')' : '';
     bar.querySelector('button').addEventListener('click', stopPreview);
     document.body.prepend(bar);
+    fitBar(bar);
+  }
+  function fitBar(bar) {
     const fit = () => document.documentElement.style.setProperty('--pvH', bar.offsetHeight + 'px');
     fit(); if (window.ResizeObserver) new ResizeObserver(fit).observe(bar);
   }
@@ -334,7 +368,7 @@
     .role-viewer [data-wscan],.role-viewer :is(#ceExtra,#ceTable) input{pointer-events:none}
     .role-viewer :is(#ceExtra,#ceTable) input{border-color:transparent!important;background:transparent!important}`;
   css.textContent += '.nocost #toCosts,.nocost [data-qa=costs],.nocost #nav a[href="#costs"],.nocost #moreGrid a[href="#costs"],.nocost label.fl:has(input[name=cost]),.nocost #costKg{display:none!important}';
-  if (ORGS.length < 2) css.textContent += '.orgs,#moreDlg .secT:has(+.orgs){display:none!important}'; // one company: nothing to switch between
+  if (ORGS.length < 2) css.textContent += '.orgs{display:none!important}#moreDlg .secT:has(+.orgs){display:none!important}'; // one company: nothing to switch between. Two rules: a browser that doesn't know :has() drops the second alone
   document.head.appendChild(css);
   // A preview button in the top bar, for the general manager.
   function previewButton() {
