@@ -16,7 +16,10 @@
   const READ = { limit: 25000 }; // a list that is on the screen already
   function apiError(status, body) {
     // Signed out. Once: with an unsaved invoice the browser asks before leaving, and he may stay and sign in from another page.
-    if (status === 401 && !signedOut) { signedOut = true; location.href = '/login'; setTimeout(() => showNote(OUT), 400); }
+    if (status === 401 && !signedOut) {
+      signedOut = true;
+      if (unsure()) outBar(); else { location.href = '/login'; setTimeout(() => showNote(OUT), 400); }
+    }
     const e = new Error((body && body.message) || 'request failed');
     // The app shows «مش مسموح بالحفظ من الحساب ده» for invalid_argument.
     e.code = status === 403 ? 'invalid_argument' : (body && body.code) || 'unavailable';
@@ -30,8 +33,10 @@
     let t = null;
     if (limit) { const stop = new AbortController(); opts.signal = stop.signal; t = setTimeout(() => stop.abort(), limit); }
     const r = await fetch(url, Object.assign({ method: 'POST', headers: H, body: JSON.stringify(data), credentials: 'same-origin' }, opts)).finally(() => clearTimeout(t));
-    const body = await r.json().catch(() => null);
+    let body = null, cut = false;
+    try { body = await r.json(); } catch (e) { cut = true; }
     if (!r.ok) throw apiError(r.status, body);
+    if (cut) throw new Error('cut reply'); // the line went down half way through the answer: the same as no answer
     signedOut = false;
     return body;
   }
@@ -118,7 +123,7 @@
     // an older server (the program went back to an earlier version) says no key
     if (m.key ? m.key === ME.key : m.username === ME.username && m.role === ME.role && !m.previewing === !ME.previewing) {
       try { sessionStorage.removeItem('openedAs'); } catch (e) {}
-      if (other) { other = false; if (bar) bar.remove(); previewBanner(); window.dispatchEvent(new Event('account-back')); }
+      if (other || out) { other = out = false; if (bar) bar.remove(); previewBanner(); window.dispatchEvent(new Event('account-back')); }
       return true;
     }
     if (other) { otherBar(m); return false; }
@@ -142,6 +147,17 @@
       + (typed && !pv ? ' لو كاتب هنا حاجة متحفظتش، انسخها الأول.' : '');
     bar.lastChild.textContent = pv ? 'رجوع لحسابي' : 'حدّث الصفحة';
     bar.lastChild.addEventListener('click', async () => { if (!pv) return location.reload(); await endPreview(); readAll(true); });
+    fitBar(bar);
+  }
+  // Signed out, and the last save has had no answer: he is told before the page goes to the sign-in, or he would save it again.
+  let out = false;
+  function outBar() {
+    out = true;
+    const bar = document.getElementById('pvbar') || document.createElement('div');
+    bar.id = 'pvbar'; bar.dataset.k = 'out'; bar.setAttribute('role', 'alert');
+    bar.innerHTML = '<span>اتسجل خروجك من البرنامج، وآخر حفظ مجاش رده، فممكن يكون اتسجل. بعد ما تدخل، بص في السجل قبل ما تسجّله تاني.</span><button type="button">تسجيل الدخول</button>';
+    bar.lastChild.addEventListener('click', () => { location.href = '/login'; });
+    if (!bar.parentNode) document.body.prepend(bar);
     fitBar(bar);
   }
   async function readAll(only) { const was = other; if (await sameAccount() && (!only || was)) subs.forEach((set) => set.forEach((f) => f())); }
@@ -168,10 +184,12 @@
   // server answers with what it already saved instead of saving twice.
   const OFFLINE = 'النت قطع قبل ما الرد يوصل. دوس تاني لما النت يرجع، ومش هتتسجل مرتين.';
   const MAYBE = 'الحساب المفتوح على المتصفح ده اتغيّر. الحفظ اللي فات ممكن يكون وصل: ارجع لحسابك ودوس حفظ تاني، ومش هيتسجل مرتين.';
-  const maybe = (e) => { if (e.code === 'account_changed') e.msg = MAYBE; throw e; };
-  const pending = new Map(); // which form -> {id, json} of a save whose reply never came
+  // which form -> {id, json} of a save that isn't settled. lost: a reply to it never came, so it may have been saved; at: when
+  const pending = new Map();
+  const unsure = () => [...pending.values()].some((p) => p.lost && Date.now() - p.at < 36e5);
+  const maybe = (p) => (e) => { if (e.code === 'account_changed' && p.lost) e.msg = MAYBE; throw e; };
   const nap = (ms) => new Promise((ok) => setTimeout(ok, ms));
-  async function sure(url, data) {
+  async function sure(url, data, p) { // p: its place in pending
     const t0 = Date.now();
     for (let k = 0; ; k++) {
       const stop = new AbortController(), t = setTimeout(() => stop.abort(), 30000);
@@ -179,6 +197,7 @@
       try { return await post(url, k ? { ...data, late: Date.now() - t0 } : data, { signal: stop.signal }); }
       catch (e) {
         if (e.status && e.status < 500) { e.again = k > 0; throw e; } // the server answered: refused. Again: an earlier try may have been saved
+        if (p) { p.lost = true; p.at = Date.now(); }
         if (k < 2) { await nap(k ? 2500 : 800); continue; }
         if (!e.status) { e.code = 'unavailable'; e.msg = OFFLINE; }
         e.unknown = true; throw e;
@@ -191,18 +210,21 @@
       const json = JSON.stringify([op, data]);
       let p = pending.get(key);
       if (p && p.json !== json) {
-        const was = await sure('/api/op/settle', { opId: p.id }).catch(maybe);
+        const was = await sure('/api/op/settle', { opId: p.id }).catch(maybe(p));
         pending.delete(key); p = null;
         if (was.done) { const e = new Error('saved before'); e.code = 'saved_before'; e.msg = 'الحفظ اللي فات كان وصل واتسجل فعلاً قبل ما النت يقطع، بالبيانات القديمة. راجع السجل الأول، ولو لسه عاوز تسجّل الجديد دوس حفظ تاني.'; e.result = was.result; throw e; }
       }
-      const before = !!p; // a save of this form whose reply never came
       if (!p) { p = { id: genId() + genId(), json }; pending.set(key, p); }
-      try { const r = await sure('/api/op', { op, opId: p.id, data }); pending.delete(key); return r; }
-      catch (e) {
+      const before = p.lost;
+      try {
+        const r = await sure('/api/op', { op, opId: p.id, data }, p); pending.delete(key);
+        // old: this is what an earlier press had saved, and nothing was saved now
+        return before && r.repeat ? { ...r, old: true } : r;
+      } catch (e) {
         // Refused because of who is asking, not because of what was sent: the number stays, so that the next press can't save it twice.
         const who = e.code === 'account_changed' || e.status === 401;
-        if (!e.unknown && !who) pending.delete(key);
-        if (e.code === 'account_changed' && (before || e.again)) e.msg = MAYBE;
+        if ((!e.unknown && !who) || /^[cl]s\d+$/.test(key)) pending.delete(key); // the numbers of a stocktake go again by themselves, as a new save
+        if (e.code === 'account_changed' && p.lost) e.msg = MAYBE;
         throw e;
       }
     },
@@ -210,7 +232,7 @@
     // Was there a save from this form whose reply never came? Asks the server, and closes it if it never arrived.
     settle: async (key) => {
       const p = pending.get(key); if (!p) return null;
-      const r = await sure('/api/op/settle', { opId: p.id }).catch(maybe);
+      const r = await sure('/api/op/settle', { opId: p.id }).catch(maybe(p));
       pending.delete(key); return r;
     },
   };

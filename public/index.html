@@ -616,7 +616,9 @@ $('#askForm').addEventListener('submit',e=>{e.preventDefault();if(Date.now()-ask
   if(askO.reason===2&&!$('#askR').value.trim()){$('#askE').textContent='اكتب السبب.';$('#askR').focus();return}
   if(askO.date&&dBad($('#askD').value,today())){$('#askE').textContent='راجع التاريخ.';return}$('#askDlg').close('y')});
 /* every action is checked, calculated and saved by the server in one step. key = the form it came from (see shim.js) */
-const act=(key,op,data)=>{if(!ops)throw Object.assign(new Error('offline'),{msg:'مفيش اتصال بالسيرفر. اعمل تحديث للصفحة.'});return ops.run(key,op,data)};
+const act=async(key,op,data,quiet)=>{if(!ops)throw Object.assign(new Error('offline'),{msg:'مفيش اتصال بالسيرفر. اعمل تحديث للصفحة.'});const r=await ops.run(key,op,data);
+  /* the same thing again after a lost reply: what the earlier press saved is the answer, and it is said instead of «saved» */
+  if(r.old&&!quiet)setTimeout(()=>toast('ده اتسجل فعلاً من المرة اللي فاتت قبل ما النت يقطع، ومحصلش تسجيل تاني.'),50);return r};
 /* the server asks before saving what is most likely a mistake: a new name that looks like an old one, or a receipt on goods without a cost */
 const noSave=m=>Object.assign(new Error('stopped'),{code:'stopped',msg:m});
 async function actAsk(key,op,data){for(;;){try{return await act(key,op,data)}catch(e){
@@ -628,8 +630,11 @@ async function actAsk(key,op,data){for(;;){try{return await act(key,op,data)}cat
 const askZero=list=>new Promise(res=>{$('#zeroB').innerHTML=list.map(x=>`<label class="fl">«${esc(x.name)}»: رصيده ${fmt(x.total)} ${esc(x.unit)}. تكلفة ال${esc(x.unit||'وحدة')} القديمة (ج.م)<input data-z="${esc(x.itemId)}" type="text" data-num autocomplete="off" min="0" inputmode="decimal" value="${cShow(x.price)}" data-was="${cShow(x.price)}"></label>`).join('');
   const d=$('#zeroDlg');d.returnValue='';d.showModal();d.addEventListener('close',()=>res(d.returnValue==='y'?Object.fromEntries([...d.querySelectorAll('[data-z]')].map(x=>[x.dataset.z,x.value===x.dataset.was?'price':num(x.value)])):null),{once:true})});
 $('#zeroForm').addEventListener('submit',e=>{e.preventDefault();$('#zeroDlg').close('y')});
-/* before a form is checked again: did its last save arrive although its reply didn't? then it is done, and isn't saved again */
-const sent=async(key,tell,done)=>{let r;try{r=ops&&await ops.settle(key)}catch(e){tell(errTxt(e));return true}if(!r||!r.done)return false;
+/* before a form is checked again: did its last save arrive although its reply didn't? then it is done, and isn't saved again.
+   sig = what is written in the form, what = its name for the user. When something else is written by now, the form stays as it is: it may be another record. */
+const SIG={},sigOf=(f,...no)=>JSON.stringify([...f.elements].filter(x=>/^(input|select|textarea)$/i.test(x.tagName)&&!no.includes(x.name)).map(x=>x.type==='checkbox'||x.type==='radio'?x.checked:enD(x.value).trim()).filter(x=>x!==''));
+const sent=async(key,tell,done,sig,what)=>{let r;const was=SIG[key];try{r=ops&&await ops.settle(key)}catch(e){tell(errTxt(e));return true}SIG[key]={sig,what};if(!r||!r.done)return false;
+  if(was&&was.sig!==sig){tell('الحفظ اللي فات'+(was.what?' («'+was.what+'»)':'')+' كان وصل واتسجل فعلاً قبل ما النت يقطع. اللي مكتوب دلوقتي مختلف عنه ولسه متسجلش: راجع السجل الأول، ولو عاوز تسجّله دوس حفظ تاني.');return true}
   tell('');done();toast('اتحفظ فعلاً من المرة اللي فاتت قبل ما النت يقطع، ومتسجلش تاني. لو غيّرت حاجة في الشاشة بعدها، راجعها في السجل.');return true};
 /* a form is locked from the first press until its save ends, so two quick taps save once */
 const once=fn=>{let on=false;return async e=>{e.preventDefault();if(on)return;on=true;const b=e.target.querySelector('[type=submit],button:not([type])');if(b)b.disabled=true;try{return await fn(e)}finally{on=false;if(b)b.disabled=false}}};
@@ -742,7 +747,7 @@ for(const k of ['cost','pkgSize','pkgUnit'])$('#itemForm').elements[k].addEventL
 $('#itemForm').addEventListener('submit',once(async e=>{const f=e.target,btn=f.querySelector('[type=submit]');
   const d={size:enD(f.elements.size.value.trim()),name:enD(f.elements.name.value.trim()),code:enD(f.elements.code.value.trim()),barcode:f.elements.barcode.value.trim(),type:f.elements.type.value,unit:f.elements.unit.value.trim(),min:num(f.elements.min.value),cost:num(f.elements.cost.value),pkgSize:num(f.elements.pkgSize.value),pkgUnit:num(f.elements.pkgSize.value)?f.elements.pkgUnit.value.trim()||'كجم':''};
   if(itemWas&&d.cost===cShow(itemWas.cost))d.cost=num(itemWas.cost);
-  const er=$('#itemErr');if(await sent('item:'+(editId||'new'),m=>{er.textContent=m},()=>$('#itemDlg').close()))return;if(!d.name){er.textContent='اكتب اسم الصنف.';return}
+  const er=$('#itemErr');if(await sent('item:'+(editId||'new'),m=>{er.textContent=m},()=>$('#itemDlg').close(),JSON.stringify(d),d.name))return;if(!d.name){er.textContent='اكتب اسم الصنف.';return}
   if(d.code&&items.some(i=>i.code===d.code&&i.id!==editId)){er.textContent='الكود ده مستخدم لصنف تاني.';return}
   if(d.barcode&&!/^[\x20-\x7E]+$/.test(d.barcode)){er.textContent='الباركود لازم يكون أرقام أو حروف إنجليزي.';return}
   if(d.barcode&&items.some(i=>i.barcode===d.barcode&&i.id!==editId)){er.textContent='الباركود ده مستخدم لصنف تاني.';return}
@@ -884,7 +889,7 @@ $('#fixForm').elements.wh.addEventListener('change',()=>fixCur(true));$('#fixFor
 $('#cardEd').addEventListener('click',()=>{if(cardItem){$('#cardDlg').close();openItem(cardItem.id)}});
 $('#cardFix').addEventListener('click',()=>{if(cardItem){$('#cardDlg').close();openFix(cardItem.id)}});
 $('#cardMv').addEventListener('click',()=>{const i=cardItem;if(!i)return;$('#cardDlg').close();location.hash='move';$('[name=itm]').value=label(i);moveHint();$('[name=qty]').focus()});
-$('#fixForm').addEventListener('submit',once(async e=>{const f=e.target,i=fixItem,w=f.elements.wh.value,er=$('#fixErr');if(await sent('fix',m=>{er.textContent=m},()=>$('#fixDlg').close()))return;
+$('#fixForm').addEventListener('submit',once(async e=>{const f=e.target,i=fixItem,w=f.elements.wh.value,er=$('#fixErr');if(await sent('fix',m=>{er.textContent=m},()=>$('#fixDlg').close(),i.id+sigOf(f),iTx(i)))return;
   const v=r3(num(f.elements.qty.value)),note=f.elements.note.value.trim(),c=stockOf(i,w),d=r3(v-c);
   if(f.elements.qty.value===''||v<0){er.textContent='اكتب الرصيد الصح (صفر أو أكتر).';return}if(v>MAXN){er.textContent='الرقم كبير قوي، راجعه.';return}if(!note){er.textContent='اكتب سبب التعديل.';return}
   if(Math.abs(d)<1e-9){er.textContent='ده نفس الرصيد الحالي.';return}
@@ -932,7 +937,7 @@ function moveHint(){const k=mf.elements.kind.value,i=findItem(mf.elements.itm.va
 mf.addEventListener('input',moveHint);
 mf.elements.itm.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();const i=findItem(mf.elements.itm.value);if(i){mf.elements.itm.value=label(i);moveHint();mf.elements.qty.focus()}}});
 const mfClear=()=>{for(const k of ['itm','qty','ref','note','ucost'])mf.elements[k].value='';moveHint()};
-mf.addEventListener('submit',once(async e=>{const er=$('#moveErr');er.textContent='';if(await sent('move',m=>{er.textContent=m},mfClear))return;
+mf.addEventListener('submit',once(async e=>{const er=$('#moveErr');er.textContent='';if(await sent('move',m=>{er.textContent=m},mfClear,sigOf(mf),mf.elements.itm.value))return;
   const k=mf.elements.kind.value,i=findItem(mf.elements.itm.value),w=mf.elements.wh.value,to=mf.elements.to.value,date=mf.elements.date.value||today();
   if(!i){er.textContent='اختار صنف من القائمة.';return}
   const z=num(i.pkgSize),kg=z>0&&mf.elements.mu.value==='s',uq=r3(num(mf.elements.qty.value)),q=kg?(k==='in'?r3(uq/z):lastBit(r3(uq/z),stockOf(i,w))):uq;if(!w){er.textContent='اختار المخزن.';return}if(q<=0){er.textContent='اكتب كمية أكبر من صفر.';return}
@@ -970,8 +975,11 @@ $('#countCards').addEventListener('click',e=>{if(e.target.closest('[data-call]')
 $('#newCount').addEventListener('click',()=>{if(!whs.length)return;if(whs.length===1){newCount(whs[0].id);return}
   pick({title:'جرد يدوي لأنهي مخزن؟',rows:whs.map(w=>({id:w.id,t:w.name,s:fmt(items.filter(i=>inCat(i,w.id)&&stockOf(i,w.id)>1e-9).length)+' صنف عليه رصيد'})),onPick:r=>newCount(r.id)})});
 let newOn=false;
+/* After a lost reply the answer is about a draft that was made at an earlier press: it opens as it is now, and when it isn't a draft any more a new one is made */
+async function addCount(data,c){const r=await act('count:new','count.add',data,true);if(!r.old)return{...c,id:r.id,v:r.v,status:'draft'};
+  const x=await db.collection('counts').doc(r.id).get();return x.exists&&x.data().status==='draft'?{...x.data(),id:r.id}:addCount(data,c)}
 async function newCount(w){if(newOn)return;const e0=counts.find(c=>c.wh===w&&c.status==='draft'&&c.date===today()&&!Object.keys(c.lines||{}).length&&!(c.extra||[]).length);if(e0){ceOpen(e0);toView($('#countEd'));return}
-  newOn=true;try{const d=today(),r=await act('count:new','count.add',{wh:w,date:d});ceOpen({id:r.id,v:r.v,wh:w,date:d,status:'draft',lines:{}});toView($('#countEd'))}catch(e){toast(errTxt(e))}finally{newOn=false}}
+  newOn=true;try{const d=today();ceOpen(await addCount({wh:w,date:d},{wh:w,date:d,lines:{}}));toView($('#countEd'))}catch(e){toast(errTxt(e))}finally{newOn=false}}
 /* scrolls so that el starts right under what sticks to the top; once more when the list above it has grown, unless the user moved */
 function toView(el){let moved=false;const mv=()=>{moved=true},go=()=>{const h=Math.max(0,...[...document.querySelectorAll('.nb,.cp,#ceBar')].filter(x=>x.offsetParent!==null&&!x.contains(el)&&x!==el.firstElementChild&&getComputedStyle(x).position==='sticky').map(x=>(parseFloat(getComputedStyle(x).top)||0)+x.offsetHeight)),y=el.getBoundingClientRect().top-h-8;if(Math.abs(y)>12)scrollBy({top:y,behavior:'smooth'})};
   for(const e of ['wheel','touchmove','keydown','pointerdown'])addEventListener(e,mv,{once:true,passive:true});setTimeout(go,60);setTimeout(()=>{if(!moved)go()},900)}
@@ -1001,9 +1009,12 @@ function ansPut(d){const{o,old}=ansNew(d,ceBase,curCount.id);for(const k in o)fo
    One entry per user, draft and open page: lines {item: [what the server had, what was typed]}, t (when), rev, ans, x (the boxes of the names step), bad (refused text).
    at = the last change, 0 once the draft or the page is left, hidden or closed. An entry of another tab that was changed in the last half minute is still being typed in: it is left to that tab. */
 const lsP='cd:'+(window.__ME?.username||'')+':',lsTab=':'+Math.random().toString(36).slice(2,8),lsOn=()=>!window.__ME?.previewing&&!ceRO();let lsBad=false,lsBusy=false,lsBye=false,lsT=null;
-const lsLive=x=>!x.k.endsWith(lsTab)&&Math.abs(Date.now()-num(x.e.at))<30000,lsWait=()=>{lsT=lsT||setTimeout(()=>{lsT=null;if(curCount?.status==='draft'&&lsAll(curCount.id).some(x=>!x.k.endsWith(lsTab))){const n=lsBack(true);renderCE();ceSaid(n)}lsPush()},31000)};
+const lsLive=x=>!x.k.endsWith(lsTab)&&Math.abs(Date.now()-num(x.e.at))<30000,lsWait=()=>{lsT=lsT||setTimeout(()=>{lsT=null;lsJoin();lsPush()},31000)};
+/* what a closed page left for the draft that is open here goes into it. Returns how many numbers came back */
+function lsJoin(){if(curCount?.status!=='draft'||!lsOn())return 0;const o=lsAll(curCount.id).filter(x=>!x.k.endsWith(lsTab));if(!o.length)return 0;if(o.every(lsLive)){lsWait();return 0}const n=lsBack(true);renderCE();ceSaid(n);return n}
 function lsAll(id){const o=[];try{for(let k=0;k<localStorage.length;k++){const n=localStorage.key(k);if(n.startsWith(lsP+(id?id+':':'')))try{const e=JSON.parse(localStorage.getItem(n));o.push({k:n,id:n.slice(lsP.length).split(':')[0],e,s:JSON.stringify(e)})}catch{}}}catch{}return o}
-const lsDrop=k=>{try{localStorage.removeItem(k)}catch{}};
+/* the preview leaves them alone: they are the owner's own, for when he is back */
+const lsDrop=k=>{if(!window.__ME?.previewing)try{localStorage.removeItem(k)}catch{}};
 const lsN=c=>c.status!=='draft'||curCount?.id===c.id?0:new Set(lsAll(c.id).flatMap(x=>Object.keys(x.e.lines||{}))).size;
 /* What this browser sent itself and whose answer isn't sure to have come back: {draft|item: [[number, when it was typed]]}. When the server has one of those and a newer
    number was typed here since, the newer one goes on: it isn't «another screen». */
@@ -1015,14 +1026,14 @@ const isMine=(id,i,v,at)=>!!at&&(mnGet()[id+'|'+i]||[]).some(x=>x[0]===v&&x[1]<=
 function lsPut(left){const c=curCount;if(!c||c.status!=='draft'||!lsOn())return;const k=lsP+c.id+lsTab,lines=ceDiff(),rev=revDiff(),ans=ansDiff(),t={};for(const id in lines)if(ceAt[id])t[id]=ceAt[id];for(const id in ceHold)if(lines[id])lines[id][0]=ceHold[id].from;
   try{if([lines,rev,ans,ceX,ceBad].some(o=>Object.keys(o).length))localStorage.setItem(k,JSON.stringify({at:left||document.hidden||lsBye?0:Date.now(),wh:c.wh,date:c.date,lines,t,rev,ans,x:ceX,bad:ceBad}));else localStorage.removeItem(k);lsBad=false}catch{lsBad=true}}
 /* puts them back into the draft that was just opened. A number that was changed elsewhere meanwhile isn't replaced: the user chooses */
-function lsBack(more){const c=curCount;let n=0;for(const x of lsAll(c.id)){const{k,e}=x,own=k.endsWith(lsTab);if(lsLive(x)){lsWait();continue}if(more&&own)continue;
+function lsBack(more){const c=curCount;let n=0;if(!lsOn())return 0;for(const x of lsAll(c.id)){const{k,e}=x,own=k.endsWith(lsTab);if(lsLive(x)){lsWait();continue}if(more&&own)continue;
     for(const[id,[f,v]]of Object.entries(e.lines||{})){const cur=ceV(c.lines,id);if(cur===v||(more&&ceV(ceVals,id)!==cur))continue;if(cur!==f&&!isMine(c.id,id,cur,(e.t||{})[id]))ceHold[id]={from:f,v:cur};if(v==null)delete ceVals[id];else ceVals[id]=v;ceAt[id]=(e.t||{})[id];n++}
     for(const[id,v]of Object.entries(e.rev||{}))if(v)ceRev[id]=true;else delete ceRev[id];ansPut(e.ans);ceX={...e.x,...ceX};ceBad={...e.bad,...ceBad};if(!own)lsDrop(k)}
   lsPut();return n}
 /* sends what is left on this device for drafts that aren't open here */
-async function lsPush(){if(lsBusy||!ops||!lsOn()||netBad||!countsIn)return;lsBusy=true;try{for(const x of lsAll()){const{k,id,e,s}=x;if(curCount?.id===id)continue;if(lsLive(x)){lsWait();continue}let c=counts.find(x=>x.id===id),st=c?.status;
+async function lsPush(){if(lsBusy||!ops||!lsOn()||netBad||!countsIn)return;lsJoin();lsBusy=true;try{for(const x of lsAll()){const{k,id,e,s}=x;if(curCount?.id===id&&curCount.status==='draft')continue;if(lsLive(x)){lsWait();continue}let c=counts.find(x=>x.id===id),st=c?.status;
     if(!c)try{st=(await ops.read('count.check',{id})).status}catch(x){if(!['not_found','permission_denied'].includes(x.body?.code))continue;st=''}
-    const L=Object.entries(e.lines||{});if(st!=='draft'){await lostNote(L.concat(keepL(e.ans)),e,st);lsDrop(k);continue}if(!c)continue;
+    const L=Object.entries(e.lines||{});if(st!=='draft'){await lostNote(L.filter(([i,[,v]])=>!c||ceV(c.lines,i)!==v).concat(keepL(e.ans).filter(([i])=>!c||(c.keep||{})[i]!==e.ans.keep[i][1])),e,st);lsDrop(k);continue}if(!c)continue;
     const cv=i=>ceV(c.lines,i),L1=L.filter(([i,[,v]])=>cv(i)!==v),free=([i,[f]])=>cv(i)===f||isMine(id,i,cv(i),(e.t||{})[i]),send=L1.filter(free),keep=L1.filter(x=>!free(x)),rev=e.rev||{},ans=ansNew(e.ans,c,id).o,an=Object.keys(ans).length,ln=Object.fromEntries(send.map(([i,[,v]])=>[i,[cv(i),v]]));
     try{if(send.length||an||Object.keys(rev).length){mnPut(id,mnOf(ln,ans.keep),e.t,true);const r=await act('ls'+(++ceNo),'count.save',{id,lines:ln,ages:agesOf(ln,e.t),reviewed:rev,...ans});ceGot(id,r.v,ln,{reviewed:rev,...ans})}}catch{continue}
     if(curCount?.id===id)continue;try{if(localStorage.getItem(k)===s){if(keep.length||[e.x,e.bad].some(o=>Object.keys(o||{}).length))localStorage.setItem(k,JSON.stringify({...e,lines:Object.fromEntries(keep),rev:{},ans:{}}));else lsDrop(k)}}catch{}
@@ -1030,7 +1041,7 @@ async function lsPush(){if(lsBusy||!ops||!lsOn()||netBad||!countsIn)return;lsBus
 const keepL=a=>Object.entries((a||{}).keep||{}).map(([id,[,v]])=>[id,[null,v?'«سيبه برصيده»':'«صفّره»']]);
 /* the stocktake was approved or deleted elsewhere before these numbers got there: say which, once */
 async function lostNote(L,e,st){if(!L.length)return;while($('#askDlg').open)await new Promise(r=>setTimeout(r,800));
-  const seen=st==='applied'||allWhs.some(w=>w.id===e.wh);await askMore('أرقام مدخلتش الجرد','جرد '+(seen?whName(e.wh)+' ':'')+'('+dTxt(e.date)+') '+(st==='applied'?'اتعتمد من شاشة تانية':seen?'اتحذف من شاشة تانية':'مبقاش متاح في حسابك')+' قبل ما الأرقام دي تتحفظ فيه:\n'+L.slice(0,30).map(([id,[,v]])=>{const i=allItems.find(x=>x.id===id);return '• '+(i?iTx(i):'صنف')+': '+(typeof v==='string'?v:v==null?'من غير رقم':fmt(v))}).join('\n')+(L.length>30?'\n…':'')+(st==='applied'?'\nلو الرقم مهم عدّله من «تعديل الرصيد».':''),{ok:'فهمت'})}
+  const seen=st==='applied'||allWhs.some(w=>w.id===e.wh);await askMore('أرقام مدخلتش الجرد','جرد '+(seen?whName(e.wh)+' ':'')+'('+dTxt(e.date)+') '+(st==='applied'?'اتعتمد':seen?'اتحذف من شاشة تانية':'مبقاش متاح في حسابك')+' قبل ما الأرقام دي تتحفظ فيه:\n'+L.slice(0,30).map(([id,[,v]])=>{const i=allItems.find(x=>x.id===id);return '• '+(i?iTx(i):'صنف')+': '+(typeof v==='string'?v:v==null?'من غير رقم':fmt(v))}).join('\n')+(L.length>30?'\n…':'')+(st==='applied'?'\nلو الرقم مهم عدّله من «تعديل الرصيد».':''),{ok:'فهمت'})}
 let ceGone='';
 function ceLost(c){const b=curCount;if(b.status!=='draft'||b.id===ceGone)return;const L=Object.entries(ceDiff()).filter(([id,[,v]])=>!c||ceV(c.lines,id)!==v).concat(keepL(ansDiff()));clearTimeout(ceT);ceHold={};lsAll(b.id).forEach(x=>lsDrop(x.k));if(L.length&&lsOn())lostNote(L,b,c?.status)}
 const ceLeft=()=>!!curCount&&curCount.status==='draft'&&lsOn()&&(Object.keys(ceDiff()).some(k=>!(k in ceHold))||Object.keys(revDiff()).length>0||Object.keys(ansDiff()).length>0);
@@ -1087,7 +1098,7 @@ function ceSend(){const id=curCount.id,go=async(k=0)=>{const c=curCount;let more
     try{const r=await act('cs'+(++ceNo),'count.save',{id,lines,ages:agesOf(lines,ceAt),reviewed,...ans});ceGot(id,r.v,lines,{reviewed,...ans});if(curCount?.id!==id)return;mnPut(id,mn);
       if(num(r.v)>=num(curCount.v))curCount.lines=withLines(curCount.lines,lines); /* else a late answer: the screen has a newer copy already */
       curCount.reviewed={...(curCount.reviewed||{}),...reviewed};for(const k in ans)Object.assign(ceBase[k],ans[k]);if(Object.keys(lines).length){for(const k in lines)if(k in ceLater){ceLater={...ceLater};delete ceLater[k];ceLtR=true}ceCheck()}if(num(r.v)<num(curCount.v))ceOld();curCount.v=Math.max(num(curCount.v),num(r.v));ceErr='';ceDone=true}
-    catch(e){if(!e.unknown&&!accTxt(e))mnPut(id,mn);if(curCount?.id===id){if(e.body?.clash)more=ceTake(e)&&k<3;else if(e.unknown&&!e.status)netProbe();else{ceErr=accTxt(e)||errTxt(e);if(e.unknown||e.status===429){clearTimeout(ceT);ceT=setTimeout(()=>{ceErr='';ceAuto()},10000)}}}if(!more)throw e}
+    catch(e){if(!e.unknown&&!(accTxt(e)&&e.again))mnPut(id,mn);if(curCount?.id===id){if(e.body?.clash)more=ceTake(e)&&k<3;else if(e.unknown&&!e.status)netProbe();else{ceErr=accTxt(e)||errTxt(e);if(e.unknown||e.status===429){clearTimeout(ceT);ceT=setTimeout(()=>{ceErr='';ceAuto()},10000)}}}if(!more)throw e}
     finally{ceBusy--;for(const k of Object.keys(lines))delete ceSent[k];if(curCount?.id===id){lsPut();ceSt();if(!ceErr&&!netBad&&ceLeft())ceDirty()}}
     if(more)return go(k+1)};
   const p=ceChain.then(()=>go());ceChain=p.catch(()=>{});return p}
@@ -1155,7 +1166,7 @@ $('#ceSave').addEventListener('click',async()=>{if(badStop())return;const b=$('#
 $('#ceDel').addEventListener('click',async()=>{const id=curCount.id,ib=inbox.some(x=>x.count===id&&x.status==='done');
   if(!await ask('حذف مسودة الجرد؟','الأرقام اللي اتسجلت في المسودة هتتمسح، والأرصدة مش هتتأثر.'+(ib?'\nالجرد ده وصل من اللينك، فهيرجع تاني في قايمة «جرد وصل من اللينك» بملفه.':'')))return;
   try{ceGone=id;clearTimeout(ceT);inbox.forEach(x=>{if(x.count===id)ibSeen?.add(x.id)});await ceChain;const r=await act('count.del:'+id,'count.delete',{id});lsAll(id).forEach(x=>lsDrop(x.k));if(curCount?.id===id){clearTimeout(ceT);curCount=null;$('#countEd').hidden=true}toast(r.back?'اتحذفت المسودة، والجرد رجع في «جرد وصل من اللينك»':'تم الحذف')}catch(e){ceGone='';toast(errTxt(e))}});
-$('#ceApply').addEventListener('click',async()=>{if(badStop())return;const b=$('#ceApply'),id0=curCount?.id;b.disabled=true;try{clearTimeout(ceT);ceT0=0;await ceSend()}catch(e){if(!e.shown)toast('محصلش حفظ. '+errTxt(e));if(!e.shown)return}finally{b.disabled=false}
+$('#ceApply').addEventListener('click',async()=>{if(badStop())return;if(lsJoin()){toast('رجعت أرقام كانت محفوظة على الجهاز من صفحة تانية. راجعها واعتمد تاني.');return}const b=$('#ceApply'),id0=curCount?.id;b.disabled=true;try{clearTimeout(ceT);ceT0=0;await ceSend()}catch(e){if(!e.shown)toast('محصلش حفظ. '+errTxt(e));if(!e.shown)return}finally{b.disabled=false}
   /* the save took a while, and another stocktake or another question was opened meanwhile: this press was not about them */
   if(curCount?.id!==id0||document.querySelector('dialog[open]')){toast('محصلش اعتماد. دوس «اعتماد» تاني.');return}
   const c=curCount;if(!c||c.status!=='draft')return;if(Object.keys(ceHold).length){toast('فيه رقم اتغيّر من شاشة تانية. اختار الصح الأول.');toView($('#ceHoldB'));return}
@@ -1179,7 +1190,7 @@ $('#ceApply').addEventListener('click',async()=>{if(badStop())return;const b=$('
     'رصيد '+whName(c.wh)+' هيبقى زي الجرد ده بالظبط ('+fmt(cnt)+' صنف)، وهتتسجل حركة تسوية لكل فرق. مينفعش تتراجع بعد الاعتماد.'].filter(Boolean).join('\n')))return;
   if(curCount!==c||num(c.v)!==v0||ids()!==g0||Object.keys({...L0,...ceVals}).some(k=>ceV(L0,k)!==ceV(ceVals,k))){toast('فيه أرقام أو اختيارات في الجرد اتغيّرت من شاشة تانية وانت بتأكد. راجعها واعتمد تاني.');return}
   b.disabled=true;
-  try{await ceSend();if(Object.keys(ceHold).length)throw noSave('محصلش اعتماد: فيه رقم اتغيّر من شاشة تانية. اختار الصح الأول.');const v=curCount.v,r=await act('apply:'+c.id,'count.apply',{id:c.id,v,gone:gone.length,goneIds:gone.map(i=>i.id),seen:L0,later,newer:nws.map(x=>x.id)});lsAll(c.id).forEach(x=>lsDrop(x.k));
+  try{await ceSend();if(Object.keys(ceHold).length)throw noSave('محصلش اعتماد: فيه رقم اتغيّر من شاشة تانية. اختار الصح الأول.');const v=curCount.v,r=await act('apply:'+c.id,'count.apply',{id:c.id,v,gone:gone.length,goneIds:gone.map(i=>i.id),seen:L0,later,newer:nws.map(x=>x.id)});lsAll(c.id).forEach(x=>{if(x.k.endsWith(lsTab))lsDrop(x.k)});
     toast('تم اعتماد الجرد · '+fmt(r.items)+' تسوية'+(r.after?' · واتحسبت حركات '+nA(r.after,'صنف واحد','صنفين','أصناف','صنف')+' بعد العدّ':''))}
   catch(e){if(!e.shown)toast(errTxt(e));if(e.body?.newer)ceNew[c.id]=e.body.newer;if(e.body?.later&&curCount?.id===c.id){ceLater=e.body.later;ceLtR=true}ceCheck();const v1=num(c.v);try{const x=await db.collection('counts').doc(c.id).get();if(x.exists&&curCount?.id===c.id&&x.data().status==='draft')ceMerge({...x.data(),id:c.id},!ceBusy&&num(curCount.v)===v1)}catch{}}finally{b.disabled=false}});
 
@@ -1272,7 +1283,7 @@ $('#whList').addEventListener('click',async e=>{const b=e.target.closest('[data-
 async function whBack(n){const g=allWhs.find(w=>w.archived&&orgOf(w)===org&&xNorm(w.name)===xNorm(n));
   if(!g||!await ask('المخزن ده كان محذوف','«'+g.name+'» كان موجود واتحذف. أرجّعه بحركاته القديمة؟'))return false;
   await act('wh.back:'+g.id,'wh.restore',{id:g.id});toast('رجع «'+g.name+'»');return true}
-$('#heldForm').addEventListener('submit',once(async e=>{const f=e.target;if(await sent('wh:held',toast,()=>f.reset()))return;const h=f.elements.holder.value.trim();if(!h)return;const n=f.elements.name.value.trim()||('أمانة عند '+h);
+$('#heldForm').addEventListener('submit',once(async e=>{const f=e.target;if(await sent('wh:held',toast,()=>f.reset(),sigOf(f),f.elements.name.value||f.elements.holder.value))return;const h=f.elements.holder.value.trim();if(!h)return;const n=f.elements.name.value.trim()||('أمانة عند '+h);
   if(whs.some(w=>w.name===n)){toast('فيه مكان بنفس الاسم');return}
   try{if(await whBack(n)){f.reset();return}await act('wh:held','wh.add',{name:n,org,held:true,holder:h,phone:f.elements.phone.value.trim()});f.reset();toast('اتضاف «'+n+'». انقل له البضاعة بحركة تحويل.')}catch(err){toast(errTxt(err))}}));
 document.addEventListener('click',e=>{const b=e.target.closest('[data-hk],[data-ht]');if(!b)return;e.preventDefault();
@@ -1292,7 +1303,7 @@ async function heldSheet(id){const w=whs.find(x=>x.id===id);if(!w)return;if(!dl)
 <h2>حركة الأمانة</h2>${mv.length?`<table><thead><tr><th>التاريخ</th><th>الصنف</th><th>البيان</th><th class="n">الكمية</th></tr></thead><tbody>${mv.map(m=>{const [d,q]=desc(m),i=allItems.find(x=>x.id===m.itemId);return `<tr><td class="n">${esc(dTxt(m.date))}</td><td>${esc(mvN(m))}</td><td>${esc(d)}</td><td class="n">${q>0?'+':'−'}${fmt(Math.abs(q))} ${esc(i?.unit||'')}</td></tr>`}).join('')}</tbody></table>`:'<p>مفيش حركات.</p>'}
 <div class="sig"><div>توقيع المستلم (${esc(w.holder||'')})</div><div>توقيع جولدن ويف</div><div>التاريخ</div></div></body></html>`;
   try{await dl.save({filename:'amana-'+today()+'.html',data:html})}catch(err){if(err&&err.code!=='declined')toast('تعذّر التنزيل')}}
-$('#whForm').addEventListener('submit',once(async e=>{const f=e.target;if(await sent('wh:new',toast,()=>f.reset()))return;const n=f.elements.name.value.trim();if(!n)return;if(whs.some(w=>xNorm(w.name)===xNorm(n))){toast('فيه مخزن بنفس الاسم');return}try{if(await whBack(n)){f.reset();return}await act('wh:new','wh.add',{name:n,org});f.reset();toast('تمت إضافة المخزن')}catch(err){toast(errTxt(err))}}));
+$('#whForm').addEventListener('submit',once(async e=>{const f=e.target;if(await sent('wh:new',toast,()=>f.reset(),sigOf(f),f.elements.name.value))return;const n=f.elements.name.value.trim();if(!n)return;if(whs.some(w=>xNorm(w.name)===xNorm(n))){toast('فيه مخزن بنفس الاسم');return}try{if(await whBack(n)){f.reset();return}await act('wh:new','wh.add',{name:n,org});f.reset();toast('تمت إضافة المخزن')}catch(err){toast(errTxt(err))}}));
 
 /* ---------- «التحليل المالي» (Orkim): the reports are uploaded and shown here from the next step on ---------- */
 async function renderFin(){const B=$('#finB');let r=null,m='';try{r=await fetch('/api/finance/state');m=r.ok?'':(await r.json()).message}catch{r=null}
@@ -1366,7 +1377,7 @@ const nextNo=t=>String(Math.max(num(SUM?.next?.[t]),docs(t).reduce((a,v)=>Math.m
 function resetDoc(t){const f=F[t];f.reset();f.dirty=false;f.elements.date.value=today();f.elements.no.value=f.autoNo=nextNo(t);f.elements.disc.value=0;f.querySelector('[data-lines]').innerHTML='';addLine(t);addLine(t);payToggle(f);calc(t);f.querySelector('[data-err]').textContent=''}
 /* what is paid of an invoice: its own payments, and what was collected on the account, oldest invoice first (worked out on the server) */
 const paidOf=(t,v)=>v.status==='void'?0:SUM?(v.id in SUM.open[t]?SUM.open[t][v.id]:num(v.total)):0;
-async function saveDoc(t){const f=F[t],T=DOC[t],er=f.querySelector('[data-err]');er.textContent='';if(await sent('doc:'+t,m=>{er.textContent=m},()=>resetDoc(t)))return;let c=calc(t);const no=f.elements.no.value.trim(),pn=f.elements.party.value.trim(),w=f.elements.wh.value;
+async function saveDoc(t){const f=F[t],T=DOC[t],er=f.querySelector('[data-err]');er.textContent='';if(await sent('doc:'+t,m=>{er.textContent=m},()=>resetDoc(t),sigOf(f,'no'),'فاتورة '+f.elements.no.value))return;let c=calc(t);const no=f.elements.no.value.trim(),pn=f.elements.party.value.trim(),w=f.elements.wh.value;
   if(!no||!pn||!w){er.textContent='اكتب رقم الفاتورة و'+T.pl+' واختار المخزن.';return}
   if(docs(t).some(v=>v.no===no&&v.status!=='void')){er.textContent='رقم الفاتورة ده متسجل قبل كده.';return}
   if(!c.lines.length&&!c.errs.length){er.textContent='ضيف صنف واحد على الأقل.';return}if(c.errs.length){er.textContent=c.errs.join(' · ');return}
@@ -1478,7 +1489,7 @@ function openParty(id){pEdit=parties.find(p=>p.id===id)||{kind:pk()};const f=$('
   for(const k of ['name','phone','note'])f.elements[k].value=pEdit[k]||'';f.elements.opening.value=num(pEdit.opening);$('#pMerge').hidden=!id||parties.filter(p=>p.kind===pEdit.kind).length<2;$('#partyErr').textContent='';$('#partyDlg').showModal();f.elements.name.focus()}
 $('#addParty').addEventListener('click',()=>openParty());
 $('#partyForm').addEventListener('submit',once(async e=>{const f=e.target,d={name:f.elements.name.value.trim(),phone:f.elements.phone.value.trim(),note:f.elements.note.value.trim(),opening:Math.round(num(f.elements.opening.value)*100)/100};
-  if(await sent('party:'+(pEdit.id||'new'),m=>{$('#partyErr').textContent=m},()=>$('#partyDlg').close()))return;
+  if(await sent('party:'+(pEdit.id||'new'),m=>{$('#partyErr').textContent=m},()=>$('#partyDlg').close(),pEdit.kind+JSON.stringify(d),d.name))return;
   if(!d.name){$('#partyErr').textContent='اكتب الاسم.';return}if(parties.some(p=>p.kind===pEdit.kind&&p.name===d.name&&p.id!==pEdit.id)){$('#partyErr').textContent='الاسم ده موجود قبل كده.';return}
   try{await actAsk('party:'+(pEdit.id||'new'),'party.save',{...d,kind:pEdit.kind,...(pEdit.id?{id:pEdit.id}:{})});$('#partyDlg').close();toast('تم الحفظ')}catch(err){$('#partyErr').textContent=errTxt(err)}}));
 $('#pMerge').addEventListener('click',async()=>{const a=pEdit,w=a.kind==='cust'?'عميل':'مورد',id=await pickOne('«'+a.name+'» هو نفسه مين؟',parties.filter(p=>p.kind===a.kind&&p.id!==a.id).map(p=>({id:p.id,t:p.name,s:'الرصيد '+money(pBal(p))+' ج.م'}))),b=parties.find(p=>p.id===id);if(!b)return;
@@ -1749,9 +1760,9 @@ $('#scanForm').addEventListener('submit',async e=>{e.preventDefault();const f=e.
       if(String(l.written||'').trim()&&String(l.written).trim()!==i.name)fl.push('مكتوب في الورق: «'+String(l.written).trim().slice(0,60)+'»');
       if(fl.length&&(l.sure===false||fl.some(x=>x.startsWith('الوحدة'))))flags[i.id]=fl.join(' · ');}
     const d=f.elements.date.value||date||today();
-    const nc={wh:w,date:d,lines,flags,alts,extra,photos,note:'من الصور · قراية Claude'+(scanInbox?' · وصل من اللينك':'')},rc=await act('count:new','count.add',{...nc,...(scanInbox?{inbox:scanInbox}:{})});scanInbox=null;
+    const nc={wh:w,date:d,lines,flags,alts,extra,photos,note:'من الصور · قراية Claude'+(scanInbox?' · وصل من اللينك':'')},rc=await addCount({...nc,...(scanInbox?{inbox:scanInbox}:{})},{...nc,extra:nc.extra.map((x,k)=>({...x,n:k+1}))});scanInbox=null;
     $('#scanDlg').close();location.hash='count';
-    ceOpen({...nc,extra:nc.extra.map((x,k)=>({...x,n:k+1})),id:rc.id,v:rc.v,status:'draft'});
+    ceOpen(rc);
     toast(`اتقرا ${fmt(Object.keys(lines).length)} صنف${Object.keys(flags).length?' · '+fmt(Object.keys(flags).length)+' محتاجين مراجعتك':''}${extra.length?' · '+fmt(extra.length)+' مش لاقيهم':''}`);
     toView($('#ceRevBar'))}
   catch(err){const c=err&&err.code;msg.textContent=c==='cancelled'?'اتوقفت القراية.':c==='not_granted'?'لازم توافق إن البرنامج يستخدم Claude علشان يقرا الصور.':c==='rate_limited'?'وصلت للحد المسموح دلوقتي. جرّب كمان شوية.':c==='image_rejected'?'فيه صورة مش مقبولة. جرّب تصوّرها تاني.':c==='invalid_json'||c==='empty_completion'?'القراية مطلعتش مظبوطة. جرّب تاني أو صوّر الورق أوضح.':'حصلت مشكلة: '+(err&&err.message||errTxt(err))}
@@ -2120,11 +2131,11 @@ async function xlImport1(x,w,dIn,msg,go,dlg){
     if(!Object.keys(lines).length&&!extra.length&&!Object.keys(flags).length){msg.textContent='مفيش أرقام في الملف. اتأكد إن عمود الكمية مش فاضي.';return}
     msg.textContent='بيعمل المسودة…';const ib=dlg.id==='scanDlg'?scanInbox:null,pr=JSON.stringify(R),file=print53(pr,0)+print53(pr,1);
     const nc={wh:w,date:d,lines,flags,alts:{},extra,photos:[],note:src+(ib?' · وصل من اللينك':'')};let rc,again=false;
-    while(!rc)try{rc=await act('count:new','count.add',{...nc,file,...(again?{again}:{}),...(ib?{inbox:ib}:{})})}catch(e){const g=e.code==='same_file'&&e.body?.first;if(!g)throw e;const dr=g.status==='draft',c0=counts.find(c=>c.id===g.id);
+    while(!rc)try{rc=await addCount({...nc,file,...(again?{again}:{}),...(ib?{inbox:ib}:{})},{...nc,extra:nc.extra.map((x,k)=>({...x,n:k+1}))})}catch(e){const g=e.code==='same_file'&&e.body?.first;if(!g)throw e;const dr=g.status==='draft',c0=counts.find(c=>c.id===g.id);
       const r=await askMore('الملف ده اترفع قبل كده','نفس الملف بنفس الأرقام اترفع لـ«'+whName(w)+'» يوم '+dTxt(dayOf(g.at))+' الساعة '+new Date(g.at).toLocaleTimeString('en-GB',{hour:'2-digit',minute:'2-digit'})+(g.by?' ('+g.by+')':'')+'، '+(dr?'ولسه مسودة':'والجرد اتعتمد')+' بتاريخ '+dTxt(g.date)+'.',{opts:[...(dr&&c0?[['open','افتح المسودة اللي موجودة']]:[]),['stop','متعملش حاجة'],['again','اعمل مسودة تانية برضه']]});
       if(!dlg.open)return;if(r?.opt==='open'){dlg.close();location.hash='count';ceOpen(c0);toView($('#ceRevBar'));return}if(r?.opt!=='again'){msg.textContent='محصلش حفظ. الملف ده مرفوع قبل كده.';return}again=true}
     dlg.close();location.hash='count';
-    ceOpen({...nc,extra:nc.extra.map((x,k)=>({...x,n:k+1})),id:rc.id,v:rc.v,status:'draft'});
+    ceOpen(rc);
     toast(`اتقرا ${fmt(Object.keys(lines).length)} صنف${Object.keys(flags).length?' · '+fmt(Object.keys(flags).length)+' محتاجين مراجعتك':''}${extra.length?' · '+fmt(extra.length)+' مش لاقيهم':''}${left.length?' · ورقات متقرتش: '+left.join('، '):''}`);
     toView($('#ceRevBar'))}
   catch(err){msg.textContent=err&&/zip|sheet/.test(err.message)?'الملف ده مش Excel سليم. احفظه كـ ‎.xlsx أو CSV وجرّب تاني.':errTxt(err)}
