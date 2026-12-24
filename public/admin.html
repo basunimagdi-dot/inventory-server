@@ -42,7 +42,9 @@ dialog{border:0;border-radius:16px;padding:18px;width:min(420px,94vw);background
 .u .scopetxt{color:var(--mut);font-size:12.5px;display:block}
 .lnk{display:block;direction:ltr;text-align:left;font-size:12.5px;color:var(--a);word-break:break-all;margin-top:4px;user-select:all}
 .u.off .lnk{color:var(--mut);text-decoration:line-through}
-dialog::backdrop{background:#0006}dialog form{display:grid;gap:12px}dialog .row{justify-content:end}
+dialog::backdrop{background:#0006}
+.lg{border-top:1px solid var(--line);padding:10px 0}.lg:first-child{border-top:0}.lg b{color:var(--ink);font-weight:600}.lg small{color:var(--mut);display:block;font-size:12.5px}
+.lg details{margin-top:4px}.lg summary{cursor:pointer;color:var(--a);font-size:13.5px;min-height:28px}.lg ul{margin:4px 0 0;padding-inline-start:18px;font-size:13.5px}.lg li{margin:2px 0;overflow-wrap:anywhere}dialog form{display:grid;gap:12px}dialog .row{justify-content:end}
 </style>
 </head>
 <body>
@@ -85,6 +87,19 @@ dialog::backdrop{background:#0006}dialog form{display:grid;gap:12px}dialog .row{
       <button class="p" type="submit">حفظ</button>
     </form>
     <p class="msg" id="pwMsg" role="status"></p>
+  </section>
+
+  <section id="logSec" hidden>
+    <h2>سجل التعديلات</h2>
+    <p class="hint">مين عمل إيه وإمتى، والرقم كان كام وبقى كام. السجل ده بيظهر ليك انت بس، ومحدش يقدر يمسح منه. العمليات اللي قبل التحديث ده متسجلة باختصار من غير «كان وبقى».</p>
+    <form id="lgF" class="row">
+      <label for="lgQ" style="flex:2 1 200px">ابحث<input id="lgQ" type="search" placeholder="صنف، فاتورة، عميل…" maxlength="60"></label>
+      <label for="lgU">المستخدم<select id="lgU"><option value="">الكل</option></select></label>
+      <label for="lgD">يوم معيّن<input id="lgD" type="date"></label>
+      <button class="p" type="submit">اعرض</button>
+    </form>
+    <div id="lgL" style="margin-top:12px"></div>
+    <button type="button" id="lgM" hidden style="margin-top:10px">عرض الأقدم</button>
   </section>
 
   <section id="backupSec" hidden>
@@ -169,7 +184,7 @@ async function loadUsers() {
 }
 (async () => {
   me = await api('/api/me');
-  if (me.realRole === 'admin') { $('#usersSec').hidden = false; $('#backupSec').hidden = false; $('#linksSec').hidden = false; await loadUsers(); await loadLinks(); loadSnaps(); }
+  if (me.realRole === 'admin') { $('#usersSec').hidden = false; $('#backupSec').hidden = false; $('#linksSec').hidden = false; $('#logSec').hidden = false; await loadUsers(); await loadLinks(); loadSnaps(); loadLog(); }
 })().catch((e) => say($('#pwMsg'), e.message));
 
 $('#users').addEventListener('click', async (e) => {
@@ -256,6 +271,45 @@ $('#newL').addEventListener('submit', async (e) => {
     document.querySelector(`[data-copy="${id}"]`)?.scrollIntoView({ behavior: 'smooth', block: 'center' });
   } catch (err) { say($('#lMsg'), err.message); }
 });
+
+// ---------- the log ----------
+let lgBefore = 0, lgW = {};
+const LF = { name: 'الاسم', size: 'الحجم', code: 'الكود', barcode: 'الباركود', type: 'التصنيف', unit: 'الوحدة', min: 'الحد الأدنى', cost: 'التكلفة', price: 'سعر البيع', pkgSize: 'وزن العبوة', pkgUnit: 'وحدة الوزن', photo: 'الصورة', archived: 'محذوف',
+  stock: 'الرصيد', phone: 'التليفون', opening: 'رصيد أول المدة', note: 'ملاحظة', chqStatus: 'حالة الشيك', status: 'الحالة', profit: 'الربح', total: 'الإجمالي', lines: 'الأرقام', holder: 'صاحب المكان', aliases: 'أسماء تانية', keep: 'سيبه برصيده', summary: 'ملخص', partyName: 'الاسم', gone: 'اتصفّر' };
+const LC = { items: 'صنف', moves: 'حركة', invoices: 'فاتورة بيع', purchases: 'فاتورة شراء', payments: 'دفعة', parties: 'عميل أو مورد', counts: 'جرد', warehouses: 'مخزن', inbox: 'جرد من اللينك' };
+const LSKIP = new Set(['costLog', 'costBefore', 'voidAt', 'voidBy', 'appliedAt', 'appliedBy', 'chqAt', 'doneAt', 'doneBy', 'v', 'system', 'after', 'reviewed', 'flags', 'extra', 'nopair', 'replies', 'priceBefore', 'photos', 'count']);
+const LV = { ok: 'شغالة', void: 'ملغاة', draft: 'مسودة', applied: 'معتمد', pending: 'معلّق', collected: 'اتصرف', bounced: 'مرتد', new: 'جديد', done: 'اتعمل منه مسودة', dismissed: 'اتشال' };
+const lv = (v) => (v == null || v === '' ? 'فاضي' : v === true ? 'أيوه' : v === false ? 'لأ' : typeof v === 'number' ? v.toLocaleString('en-US', { maximumFractionDigits: 3 }) : Array.isArray(v) ? v.length + ' سطر' : typeof v === 'object' ? '…' : LV[v] || lgW[v] || String(v).slice(0, 80));
+function lgLines(x) {
+  const out = [], who = (LC[x.c] || '') + (x.n ? ' «' + x.n + '»' : '');
+  if (x.new) return x.c === 'moves' ? [] : [who + ': اتضاف'];
+  if (x.was) return [who + ': اتمسح' + (x.was.qty != null ? ' (الكمية ' + lv(x.was.qty) + (x.was.date ? '، بتاريخ ' + x.was.date : '') + ')' : '')];
+  for (const [k, d] of Object.entries(x.d || {})) {
+    if (LSKIP.has(k)) continue;
+    if (d.sub) { if (k === 'stock') for (const [w, [a, b]] of Object.entries(d.sub)) out.push(who + ': الرصيد في ' + (lgW[w] || 'مخزن') + ' كان ' + lv(a ?? 0) + ' وبقى ' + lv(b ?? 0)); else if (k === 'lines') out.push(who + ': ' + Object.keys(d.sub).length + ' رقم اتغيّر'); }
+    else if (k === 'lines') out.push(who + ': تكلفة الأصناف في الفاتورة اتصححت');
+    else if (k === 'photo') out.push(who + ': الصورة ' + (d[1] ? 'اتغيّرت' : 'اتشالت'));
+    else out.push(who + ': ' + (LF[k] || k) + ' كان ' + lv(d[0]) + ' وبقى ' + lv(d[1]));
+  }
+  return out;
+}
+async function loadLog(more) {
+  const L = $('#lgL'); if (!more) { lgBefore = 0; }
+  try {
+    const q = new URLSearchParams(); if (lgBefore) q.set('before', lgBefore); if ($('#lgQ').value.trim()) q.set('q', $('#lgQ').value.trim()); if ($('#lgU').value) q.set('user', $('#lgU').value); if ($('#lgD').value) q.set('day', $('#lgD').value);
+    const r = await api('/api/log?' + q); lgW = r.warehouses;
+    const nm = Object.fromEntries(r.users.map((u) => [u.username, u.name || u.username])), sel = $('#lgU').value;
+    $('#lgU').innerHTML = '<option value="">الكل</option>' + r.users.map((u) => `<option value="${esc(u.username)}" ${u.username === sel ? 'selected' : ''}>${esc(u.name || u.username)}</option>`).join('');
+    const h = r.rows.map((x) => {
+      const ls = (x.changes || []).flatMap(lgLines), old = !x.label && ({ add: 'إضافة ', set: 'تعديل ', update: 'تعديل ', delete: 'حذف ' }[x.op] || x.op + ' ') + (LC[x.c] || ''), who = String(x.username).startsWith('link:') ? 'لينك ' + x.username.slice(5) : nm[x.username] || x.username;
+      return `<div class="lg"><b>${esc(x.label || old)}</b><small>${esc(who)} · ${esc(whenT(x.at))}</small>${ls.length ? `<details><summary>كان إيه وبقى إيه (${ls.length})</summary><ul>${ls.slice(0, 200).map((t) => `<li>${esc(t)}</li>`).join('')}${ls.length > 200 ? '<li>…</li>' : ''}</ul></details>` : ''}</div>`;
+    }).join('');
+    if (more) L.insertAdjacentHTML('beforeend', h); else L.innerHTML = h || '<p class="hint">مفيش حاجة مطابقة.</p>';
+    lgBefore = r.rows.at(-1)?.id || 0; $('#lgM').hidden = !r.more;
+  } catch (err) { L.textContent = err.message; }
+}
+$('#lgF').addEventListener('submit', (e) => { e.preventDefault(); loadLog(); });
+$('#lgM').addEventListener('click', () => loadLog(true));
 
 const AR = { warehouses: 'مخازن', items: 'أصناف', moves: 'حركات', counts: 'جرود', invoices: 'فواتير بيع', purchases: 'فواتير شراء', parties: 'عملاء وموردين', payments: 'دفعات', inbox: 'جرد من اللينك', pictures: 'صور وملفات' };
 const whenT = (d) => new Date(d).toLocaleString('ar-EG-u-nu-latn', { dateStyle: 'medium', timeStyle: 'short' });

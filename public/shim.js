@@ -15,7 +15,8 @@
     const e = new Error((body && body.message) || 'request failed');
     // The app shows «مش مسموح بالحفظ من الحساب ده» for invalid_argument.
     e.code = status === 403 ? 'invalid_argument' : (body && body.code) || 'unavailable';
-    e.status = status;
+    e.status = status; e.body = body || {};
+    if (body && body.message && status !== 401) e.msg = body.message;
     if (status === 403 && body && body.message) setTimeout(() => showNote(body.message), 0);
     return e;
   }
@@ -89,6 +90,47 @@
   listen();
   document.addEventListener('visibilitychange', () => { if (!document.hidden) subs.forEach((set) => set.forEach((f) => f())); });
 
+  // ---------- actions (an invoice, a payment, a stocktake...) ----------
+  // Every press of «حفظ» gets its own number. If the reply is lost, the same number is sent again, and the
+  // server answers with what it already saved instead of saving twice.
+  const OFFLINE = 'النت قطع قبل ما الرد يوصل. دوس تاني لما النت يرجع، ومش هتتسجل مرتين.';
+  const pending = new Map(); // which form -> {id, json} of a save whose reply never came
+  const nap = (ms) => new Promise((ok) => setTimeout(ok, ms));
+  async function sure(url, data) {
+    for (let k = 0; ; k++) {
+      const stop = new AbortController(), t = setTimeout(() => stop.abort(), 30000);
+      try { return await post(url, data, { signal: stop.signal }); }
+      catch (e) {
+        if (e.status && e.status < 500) throw e; // the server answered: refused, and nothing was saved
+        if (k < 2) { await nap(k ? 2500 : 800); continue; }
+        if (!e.status) { e.code = 'unavailable'; e.msg = OFFLINE; }
+        e.unknown = true; throw e;
+      } finally { clearTimeout(t); }
+    }
+  }
+  const ops = {
+    // key: the form. The same key with other data, after a lost reply, first asks what happened to the earlier save.
+    run: async (key, op, data) => {
+      const json = JSON.stringify([op, data]);
+      let p = pending.get(key);
+      if (p && p.json !== json) {
+        const was = await sure('/api/op/settle', { opId: p.id });
+        pending.delete(key); p = null;
+        if (was.done) { const e = new Error('saved before'); e.code = 'saved_before'; e.msg = 'الحفظ اللي فات كان وصل واتسجل فعلاً قبل ما النت يقطع، بالبيانات القديمة. راجع السجل الأول، ولو لسه عاوز تسجّل الجديد دوس حفظ تاني.'; e.result = was.result; throw e; }
+      }
+      if (!p) { p = { id: genId() + genId(), json }; pending.set(key, p); }
+      try { const r = await sure('/api/op', { op, opId: p.id, data }); pending.delete(key); return r; }
+      catch (e) { if (!e.unknown) pending.delete(key); throw e; }
+    },
+    read: (op, data) => post('/api/op', { op, data }),
+    // Was there a save from this form whose reply never came? Asks the server, and closes it if it never arrived.
+    settle: async (key) => {
+      const p = pending.get(key); if (!p) return null;
+      const r = await sure('/api/op/settle', { opId: p.id });
+      pending.delete(key); return r;
+    },
+  };
+
   // ---------- downloads ----------
   const MIME = { html: 'text/html;charset=utf-8', csv: 'text/csv;charset=utf-8', json: 'application/json', xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', txt: 'text/plain;charset=utf-8' };
   const downloads = {
@@ -135,7 +177,7 @@
     },
   };
 
-  const services = { db, downloads, assets, sample };
+  const services = { db, ops, downloads, assets, sample };
   window.claude = { use: async (name) => services[name] || null };
 
   // ---------- preview: the general manager sees the app as someone else ----------

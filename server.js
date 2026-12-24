@@ -15,7 +15,9 @@ import {
 import { readImages, sampleEnabled, IMAGE_LIMITS } from './lib/sample.js';
 import { stocktakeTemplate, templateColumns } from './lib/xlsx.js';
 import { fillCodes } from './lib/codes.js';
-import { BackupError, writeBackup, listSnapshots, snapshotPath, readSnapshot, parseBackup, checkBackup, runImport, startNightly } from './lib/backup.js';
+import { LOCK, inTx, logRow, newId, primeClock } from './lib/tx.js';
+import { OpError, runOp, settleOp } from './lib/ops.js';
+import { BackupError, writeBackup, listSnapshots, snapshotPath, readSnapshot, parseBackup, checkBackup, runImport, startNightly, beforeUpgrade } from './lib/backup.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const pub = (f) => path.join(here, 'public', f);
@@ -32,7 +34,6 @@ app.use((req, res, next) => {
 
 const ID_RE = /^[A-Za-z0-9_-]{1,80}$/;
 const FIELD_RE = /^[A-Za-z_][A-Za-z0-9_]{0,40}$/;
-const newId = () => crypto.randomBytes(15).toString('base64url').replace(/[-_]/g, '').slice(0, 20).toLowerCase();
 
 class HttpError extends Error {
   constructor(status, code, message) { super(message || code); this.status = status; this.code = code; }
@@ -103,6 +104,7 @@ app.post('/api/login', express.json({ limit: '10kb' }), wrap(async (req, res) =>
     throw new HttpError(401, 'bad_login', 'اسم المستخدم أو كلمة السر غلط.');
   }
   loginOk(key);
+  await logRow(pool, username, { op: 'login', label: 'دخول' });
   res.cookie(COOKIE, await createSession(u.id), cookieOptions(req)).json({ ok: true });
 }));
 app.post('/api/logout', wrap(async (req, res) => {
@@ -122,6 +124,7 @@ app.post('/api/me/password', needUser, express.json({ limit: '10kb' }), wrap(asy
   if (p) throw new HttpError(400, 'weak_password', p);
   await pool.query('UPDATE users SET pass_hash = $1 WHERE id = $2', [await hashPassword(nw), req.user.id]);
   await pool.query('DELETE FROM sessions WHERE user_id = $1 AND token <> $2', [req.user.id, req.user.token]);
+  await logRow(pool, req.user.username, { op: 'password', label: 'غيّر كلمة السر بتاعته' });
   res.json({ ok: true });
 }));
 
@@ -215,41 +218,32 @@ app.post('/api/db/write', needUser, express.json({ limit: '2mb' }), wrap(async (
   if (op === 'add') id = newId();
   checkId(id);
   if (op !== 'delete' && !isPlain(data)) throw new HttpError(400, 'invalid_argument', 'بيانات غير صالحة.');
-  const client = await pool.connect();
-  try {
-    await client.query('BEGIN');
-    const { rows } = await client.query('SELECT data FROM docs WHERE collection = $1 AND id = $2 FOR UPDATE', [collection, id]);
-    const before = rows[0]?.data ?? null;
-    let after;
-    if (op === 'delete') after = null;
-    else if (op === 'update') {
+  await inTx(async (tx) => {
+    const before = structuredClone(await tx.get(collection, id));
+    let after = null;
+    if (op === 'update') {
       if (!before) throw new HttpError(404, 'not_found', 'البيان ده مش موجود.');
       after = deepMerge(structuredClone(before), data);
-    } else after = stripDeletes(data);
+    } else if (op !== 'delete') after = stripDeletes(data);
     after = protectHidden(req.user, collection, before, after);
-    const whOrg = await warehouseOrgs(client);
-    if (collection === 'warehouses' && after) whOrg[id] = after.org || 'orki';
-    const refusal = writeRefusal(req.user, collection, before, after, whOrg, id);
+    const refusal = writeRefusal(req.user, collection, before, after, await warehouseOrgs(tx.client), id);
     if (refusal) throw new HttpError(403, 'permission_denied', refusal);
-    if (after) {
-      await client.query(
-        `INSERT INTO docs (collection, id, data, updated_at, updated_by) VALUES ($1,$2,$3, now(), $4)
-         ON CONFLICT (collection, id) DO UPDATE SET data = EXCLUDED.data, updated_at = now(), updated_by = EXCLUDED.updated_by`,
-        [collection, id, after, req.user.username]);
-    } else if (before) {
-      await client.query('DELETE FROM docs WHERE collection = $1 AND id = $2', [collection, id]);
-    }
-    await client.query('INSERT INTO audit (username, collection, doc_id, op) VALUES ($1,$2,$3,$4)', [req.user.username, collection, id, op]);
-    await client.query('COMMIT');
-  } catch (e) {
-    await client.query('ROLLBACK').catch(() => {});
-    throw e;
-  } finally {
-    client.release();
-  }
+    tx.put(collection, id, after);
+    const changes = tx.changes();
+    await tx.flush(req.user.username);
+    if (changes.length) await logRow(tx.client, req.user.username, { c: collection, id, op, label: collection === 'items' ? 'تعديل صنف: ' + (after.name || '') : after.status === 'dismissed' ? 'شال جرد وصل من اللينك' : '', changes });
+  });
   broadcast(collection);
   res.json({ id });
 }));
+
+// The app's actions: checked, calculated and saved here in one step (lib/ops.js).
+app.post('/api/op', needUser, express.json({ limit: '5mb' }), wrap(async (req, res) => {
+  const { result, touched } = await runOp(req.user, req.body || {});
+  for (const c of touched) broadcast(c);
+  res.json(result);
+}));
+app.post('/api/op/settle', needUser, express.json({ limit: '10kb' }), wrap(async (req, res) => res.json(await settleOp(req.user, req.body?.opId))));
 
 // ---------- pictures (item photos, stocktake photos) ----------
 app.post('/api/assets', needUser, express.raw({ type: () => true, limit: '12mb' }), wrap(async (req, res) => {
@@ -378,9 +372,9 @@ app.post('/api/u/:token/send', express.json({ limit: '20kb' }), wrap(async (req,
     files: ids.map((id) => ({ id, name: byId[id].name || '', mime: byId[id].mime, size: Number(byId[id].size) })),
     status: 'new', link: l.id, linkLabel: l.label, at: Date.now(),
   };
-  const id = newId(), who = 'link:' + l.label;
+  const id = newId(), who = 'link:' + l.label, names = Object.fromEntries((await orkimWarehouses()).map((w) => [w.id, w.name]));
   await pool.query('INSERT INTO docs (collection, id, data, updated_at, updated_by) VALUES ($1,$2,$3, now(), $4)', ['inbox', id, doc, who]);
-  await pool.query('INSERT INTO audit (username, collection, doc_id, op) VALUES ($1,$2,$3,$4)', [who, 'inbox', id, 'add']);
+  await logRow(pool, who, { c: 'inbox', id, op: 'add', label: 'بعت جرد من اللينك: ' + (names[wh] || '') + ' · ' + D + ' · ' + doc.by });
   await pool.query('UPDATE upload_links SET last_used = now() WHERE id = $1', [l.id]);
   broadcast('inbox');
   res.json({ ok: true });
@@ -405,6 +399,7 @@ app.post('/api/links', needAdmin, express.json({ limit: '10kb' }), wrap(async (r
   if (!whs.length) throw new HttpError(400, 'invalid_argument', 'اختار مخزن واحد على الأقل.');
   const id = newId();
   await pool.query('INSERT INTO upload_links (id, token, label, whs, created_by) VALUES ($1,$2,$3,$4,$5)', [id, newToken(), label, JSON.stringify(whs), req.user.username]);
+  await logRow(pool, req.user.username, { c: 'links', id, op: 'link', label: 'لينك رفع جديد: ' + label });
   res.json({ id });
 }));
 app.post('/api/links/:id', needAdmin, express.json({ limit: '10kb' }), wrap(async (req, res) => {
@@ -417,8 +412,10 @@ app.post('/api/links/:id', needAdmin, express.json({ limit: '10kb' }), wrap(asyn
   if (b.rotate) { vals.push(newToken()); sets.push(`token = $${vals.length}`); }
   if (!sets.length) throw new HttpError(400, 'invalid_argument', 'مفيش تعديل.');
   vals.push(req.params.id);
-  const { rowCount } = await pool.query(`UPDATE upload_links SET ${sets.join(', ')} WHERE id = $${vals.length}`, vals);
-  if (!rowCount) throw new HttpError(404, 'not_found', 'اللينك ده مش موجود.');
+  const { rows } = await pool.query(`UPDATE upload_links SET ${sets.join(', ')} WHERE id = $${vals.length} RETURNING label`, vals);
+  if (!rows[0]) throw new HttpError(404, 'not_found', 'اللينك ده مش موجود.');
+  await logRow(pool, req.user.username, { c: 'links', id: req.params.id, op: 'link',
+    label: 'لينك رفع «' + rows[0].label + '»: ' + ['active' in b ? (b.active ? 'اتفتح' : 'اتقفل') : '', b.rotate ? 'اتعمل له لينك جديد والقديم اتقفل' : '', 'whs' in b ? 'اتغيّرت مخازنه' : '', 'label' in b ? 'اتغيّر اسمه' : ''].filter(Boolean).join('، ') });
   res.json({ ok: true });
 }));
 
@@ -431,6 +428,7 @@ app.post('/api/items/fill-codes', needUser, wrap(async (req, res) => {
   let given = [];
   try {
     await client.query('BEGIN');
+    await client.query(LOCK);
     const { rows } = await client.query("SELECT id, data FROM docs WHERE collection = 'items' FOR UPDATE");
     const ids = new Set(whsList.map((w) => w.id));
     const all = rows.map((r) => ({ id: r.id, code: r.data.code, name: r.data.name, size: r.data.size,
@@ -440,8 +438,8 @@ app.post('/api/items/fill-codes', needUser, wrap(async (req, res) => {
       await client.query(
         "UPDATE docs SET data = jsonb_set(data, '{code}', to_jsonb($3::text)), updated_at = now(), updated_by = $4 WHERE collection = $1 AND id = $2",
         ['items', g.id, g.code, req.user.username]);
-      await client.query('INSERT INTO audit (username, collection, doc_id, op) VALUES ($1,$2,$3,$4)', [req.user.username, 'items', g.id, 'update']);
     }
+    if (given.length) await logRow(client, req.user.username, { c: 'items', op: 'codes', label: 'أكواد جديدة لـ' + given.length + ' صنف', changes: given.slice(0, 600).map((g) => ({ c: 'items', id: g.id, n: rows.find((r) => r.id === g.id).data.name, d: { code: [null, g.code] } })) });
     await client.query('COMMIT');
   } catch (e) {
     await client.query('ROLLBACK').catch(() => {});
@@ -506,6 +504,7 @@ app.post('/api/users', needAdmin, express.json({ limit: '10kb' }), wrap(async (r
     if (e.code === '23505') throw new HttpError(409, 'exists', 'اسم المستخدم ده موجود.');
     throw e;
   }
+  await logRow(pool, req.user.username, { c: 'users', id: username, op: 'user', label: 'مستخدم جديد: ' + (name || username) + ' (' + ROLE_NAMES[role] + ')' });
   res.json({ ok: true });
 }));
 app.post('/api/users/:id', needAdmin, express.json({ limit: '10kb' }), wrap(async (req, res) => {
@@ -513,24 +512,29 @@ app.post('/api/users/:id', needAdmin, express.json({ limit: '10kb' }), wrap(asyn
   const { name, role, active, password, scope } = req.body || {};
   if (id === req.user.id && (active === false || (role && role !== 'admin'))) throw new HttpError(400, 'invalid_argument', 'مينفعش توقف حسابك أو تشيل منه صلاحية المدير.');
   if (role !== undefined && !ROLES.includes(role)) throw new HttpError(400, 'invalid_argument', 'دور غير صالح.');
+  const old = (await pool.query('SELECT username, name, role, active FROM users WHERE id = $1', [id])).rows[0];
+  if (!old) throw new HttpError(404, 'not_found', 'المستخدم مش موجود.');
+  const did = [];
   if (password !== undefined) {
     const p = passwordProblem(password);
     if (p) throw new HttpError(400, 'weak_password', p);
     await pool.query('UPDATE users SET pass_hash = $1 WHERE id = $2', [await hashPassword(password), id]);
     await pool.query('DELETE FROM sessions WHERE user_id = $1', [id]);
+    did.push('اتغيّرت كلمة السر');
   }
-  if (name !== undefined) await pool.query('UPDATE users SET name = $1 WHERE id = $2', [String(name).slice(0, 80), id]);
+  if (name !== undefined) { await pool.query('UPDATE users SET name = $1 WHERE id = $2', [String(name).slice(0, 80), id]); if (String(name) !== old.name) did.push('الاسم بقى ' + String(name).slice(0, 80)); }
   if (role !== undefined || scope !== undefined) {
-    const cur = (await pool.query('SELECT role FROM users WHERE id = $1', [id])).rows[0];
-    if (!cur) throw new HttpError(404, 'not_found', 'المستخدم مش موجود.');
-    const r = role ?? cur.role;
+    const r = role ?? old.role;
     await pool.query('UPDATE users SET role = $1, scope = $2 WHERE id = $3', [r, await cleanScope(r, scope), id]);
     await pool.query('DELETE FROM sessions WHERE user_id = $1', [id]);
+    did.push(r !== old.role ? 'الدور كان ' + (ROLE_NAMES[old.role] || old.role) + ' وبقى ' + ROLE_NAMES[r] : 'اتغيّرت مخازنه');
   }
   if (active !== undefined) {
     await pool.query('UPDATE users SET active = $1 WHERE id = $2', [!!active, id]);
     if (!active) await pool.query('DELETE FROM sessions WHERE user_id = $1', [id]);
+    if (!!active !== old.active) did.push(active ? 'الحساب اتفتح' : 'الحساب اتوقف');
   }
+  if (did.length) await logRow(pool, req.user.username, { c: 'users', id: old.username, op: 'user', label: 'المستخدم ' + (old.name || old.username) + ': ' + did.join('، ') });
   res.json({ ok: true });
 }));
 // ---------- backups ----------
@@ -539,7 +543,7 @@ const asHttp = (fn) => wrap(async (req, res) => {
   try { await fn(req, res); } catch (e) { if (e instanceof BackupError) throw new HttpError(400, 'invalid_argument', e.message); throw e; }
 });
 const noPreview = (req) => { if (req.user.previewing) throw new HttpError(403, 'permission_denied', PREVIEW_REFUSAL); };
-const logOp = (req, op, id = '*') => pool.query('INSERT INTO audit (username, collection, doc_id, op) VALUES ($1,$2,$3,$4)', [req.user.username, '*', id, op]);
+const logOp = (req, op) => logRow(pool, req.user.username, { op, label: 'تنزيل نسخة احتياطية' });
 app.get('/api/export', needAdmin, asHttp(async (req, res) => {
   noPreview(req);
   res.set({ 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', 'Content-Disposition': `attachment; filename="inventory-backup-${new Date().toISOString().slice(0, 10)}.json"` });
@@ -569,11 +573,27 @@ async function importRoute(req, res, raw, mode) {
 app.post('/api/import', needAdmin, importBody, asHttp((req, res) => importRoute(req, res, req.body, String(req.query.mode || 'missing'))));
 app.post('/api/backups/:name/restore', needAdmin, asHttp((req, res) => importRoute(req, res, readSnapshot(req.params.name), 'replace')));
 
+// ---------- the log: who changed what, and when (general manager only) ----------
+app.get('/api/log', needAdmin, wrap(async (req, res) => {
+  noPreview(req);
+  const p = [], cond = [], before = Number(req.query.before), q = clean(req.query.q, 60), who = clean(req.query.user, 80);
+  if (Number.isSafeInteger(before) && before > 0) { p.push(before); cond.push(`id < $${p.length}`); }
+  if (who) { p.push(who); cond.push(`username = $${p.length}`); }
+  if (q) { p.push('%' + q.replace(/[\\%_]/g, '\\$&') + '%'); cond.push(`(label ILIKE $${p.length} OR changes::text ILIKE $${p.length})`); }
+  if (/^\d{4}-\d{2}-\d{2}$/.test(String(req.query.day || ''))) { p.push(req.query.day); cond.push(`(at AT TIME ZONE 'Africa/Cairo')::date = $${p.length}::date`); }
+  const { rows } = await pool.query(`SELECT id, at, username, collection AS c, op, label, changes FROM audit ${cond.length ? 'WHERE ' + cond.join(' AND ') : ''} ORDER BY id DESC LIMIT 41`, p);
+  const names = (await pool.query("SELECT id, data->>'name' AS name FROM docs WHERE collection = 'warehouses'")).rows;
+  const users = (await pool.query('SELECT username, name FROM users ORDER BY id')).rows;
+  res.set('Cache-Control', 'no-store').json({ rows: rows.slice(0, 40), more: rows.length > 40, warehouses: Object.fromEntries(names.map((w) => [w.id, w.name])), users });
+}));
+
 // ---------- errors ----------
 app.use((req, res) => res.status(404).json({ code: 'not_found', message: 'مش موجود.' }));
 app.use((err, req, res, next) => {
   if (res.headersSent) return next(err);
   if (err instanceof HttpError) return res.status(err.status).json({ code: err.code, message: err.message });
+  if (err instanceof OpError) return res.status(err.status).json({ ...err.extra, code: err.code, message: err.message });
+  if (err.code === '55P03') return res.status(503).json({ code: 'busy', message: 'السيرفر مشغول بعملية تانية. جرّب كمان لحظة.' });
   if (err.type === 'entity.too.large') return res.status(413).json({ code: 'too_large', message: 'الملف كبير قوي.' });
   if (err.type === 'entity.parse.failed') return res.status(400).json({ code: 'invalid_argument', message: 'طلب غير صالح.' });
   console.error(err);
@@ -582,7 +602,9 @@ app.use((err, req, res, next) => {
 
 const port = Number(process.env.PORT) || 8080;
 const host = process.env.HOST || '0.0.0.0';
+await beforeUpgrade();
 await migrate();
 await ensureFirstAdmin();
+await primeClock();
 startNightly();
 app.listen(port, host, () => console.log(`Listening on ${host}:${port}`));
