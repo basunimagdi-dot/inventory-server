@@ -13,6 +13,7 @@
 
   const OUT = 'اتسجل خروجك من البرنامج. اللي كتبته لسه قدامك: افتح البرنامج في صفحة تانية وسجّل دخول، وارجع احفظ من هنا.';
   let signedOut = false;
+  const READ = { limit: 25000 }; // a list that is on the screen already
   function apiError(status, body) {
     // Signed out. Once: with an unsaved invoice the browser asks before leaving, and he may stay and sign in from another page.
     if (status === 401 && !signedOut) { signedOut = true; location.href = '/login'; setTimeout(() => showNote(OUT), 400); }
@@ -24,8 +25,11 @@
     if (e.code === 'account_changed') sameAccount();
     return e;
   }
-  async function post(url, data, opts) {
-    const r = await fetch(url, Object.assign({ method: 'POST', headers: H, body: JSON.stringify(data), credentials: 'same-origin' }, opts || {}));
+  // limit: how long to wait for an answer to begin. On a phone that wakes up an old connection can be dead without a word.
+  async function post(url, data, { limit, ...opts } = {}) {
+    let t = null;
+    if (limit) { const stop = new AbortController(); opts.signal = stop.signal; t = setTimeout(() => stop.abort(), limit); }
+    const r = await fetch(url, Object.assign({ method: 'POST', headers: H, body: JSON.stringify(data), credentials: 'same-origin' }, opts)).finally(() => clearTimeout(t));
     const body = await r.json().catch(() => null);
     if (!r.ok) throw apiError(r.status, body);
     signedOut = false;
@@ -53,8 +57,8 @@
     };
   }
   function query(col, where, order, lim, more) {
-    const run = async () => {
-      const r = await post('/api/db/query', Object.assign({ collection: col, where, orderBy: order, limit: lim }, more));
+    const run = async (opts) => {
+      const r = await post('/api/db/query', Object.assign({ collection: col, where, orderBy: order, limit: lim }, more), opts);
       const docs = r.docs.map((d) => snapDoc(d.id, d.data));
       return { docs, size: docs.length, empty: !docs.length, metadata: { fromCache: false }, forEach: (f) => docs.forEach(f) };
     };
@@ -64,7 +68,7 @@
       limit: (n) => query(col, where, order, n, more),
       org: (o) => query(col, where, order, lim, Object.assign({}, more, { org: o })),
       recent: (n) => query(col, where, order, lim, Object.assign({}, more, { recent: n })),
-      get: run,
+      get: () => run(),
       doc: (id) => docRef(col, id || genId()),
       add: async (data) => { const r = await post('/api/db/write', { op: 'add', collection: col, data }); return docRef(col, r.id); },
       onSnapshot: (next, error) => watch([col], run, next, error),
@@ -72,12 +76,12 @@
   }
   // Runs a read now, and again whenever one of these collections changes. Returns the function that stops it.
   function watch(cols, run, next, error) {
-    let alive = true, busy = false, again = false, timer = null;
+    let alive = true, busy = false, again = false, timer = null, shown = false;
     const refresh = async () => {
       if (!alive || other) return;
       if (busy) { again = true; return; }
       busy = true;
-      try { const s = await run(); if (alive) next(s); }
+      try { const s = await run(shown ? READ : {}); if (alive) { shown = true; next(s); } } // the first time a slow connection may take as long as it needs
       catch (e) {
         if (e && e.code === 'account_changed') return; // what was read stays on the screen
         if (alive && error) error(e);
@@ -93,8 +97,8 @@
   }
   // Golden Wave's figures over all its invoices and payments: worked out on the server (lib/gw.js).
   const gw = {
-    read: (what, data) => post('/api/gw', Object.assign({ what }, data)),
-    watch: (what, data, cols, next) => watch(cols, () => gw.read(what, data()), next),
+    read: (what, data, opts) => post('/api/gw', Object.assign({ what }, data), opts),
+    watch: (what, data, cols, next) => watch(cols, (opts) => gw.read(what, data(), opts), next),
   };
   const db = { collection: (c) => query(c, [], null, 0), doc: (p) => { const [c, id] = String(p).split('/'); return docRef(c, id); } };
 
@@ -106,31 +110,51 @@
   addEventListener('input', () => { typed = true; }, true);
   async function sameAccount() {
     let m = null;
-    try { const r = await fetch('/api/me', { credentials: 'same-origin', cache: 'no-store' }); if (r.ok) m = await r.json(); } catch (e) {} // no connection, or signed out: the reads say so
+    const stop = new AbortController(), t = setTimeout(() => stop.abort(), 8000);
+    try { const r = await fetch('/api/me', { credentials: 'same-origin', cache: 'no-store', signal: stop.signal }); if (r.ok) m = await r.json(); } catch (e) {} // no connection, or signed out: the reads say so
+    clearTimeout(t);
     if (!m) return !other;
     let bar = document.getElementById('pvbar');
-    if (m.key === ME.key) { try { sessionStorage.removeItem('openedAs'); } catch (e) {} if (other) { other = false; if (bar) bar.remove(); previewBanner(); } return true; }
-    if (other) return false;
+    // an older server (the program went back to an earlier version) says no key
+    if (m.key ? m.key === ME.key : m.username === ME.username && m.role === ME.role && !m.previewing === !ME.previewing) {
+      try { sessionStorage.removeItem('openedAs'); } catch (e) {}
+      if (other) { other = false; if (bar) bar.remove(); previewBanner(); window.dispatchEvent(new Event('account-back')); }
+      return true;
+    }
+    if (other) { otherBar(m); return false; }
     other = true;
     let again = false; // it opened again for this and is still the same account: don't go round in circles
     try { again = sessionStorage.getItem('openedAs') === ME.key; sessionStorage.setItem('openedAs', ME.key); } catch (e) {}
     if (!typed && !again) { location.reload(); return false; }
-    if (!bar) bar = document.createElement('div');
-    bar.id = 'pvbar'; bar.setAttribute('role', 'alert');
-    bar.innerHTML = '<span>الحساب اتغيّر من صفحة تانية على نفس المتصفح. ' + (typed ? 'لو كاتب هنا حاجة متحفظتش، انسخها الأول.' : '') + '</span><button type="button">حدّث الصفحة</button>';
-    bar.querySelector('button').addEventListener('click', () => location.reload());
-    if (!bar.parentNode) document.body.prepend(bar);
-    fitBar(bar);
+    otherBar(m);
     return false;
+  }
+  function otherBar(m) {
+    const me = m.username === ME.username, pv = !!(me && m.previewing && !ME.previewing), k = [me, pv, typed].join();
+    let bar = document.getElementById('pvbar');
+    if (bar && bar.dataset.k === k) return;
+    if (!bar) { bar = document.createElement('div'); bar.id = 'pvbar'; document.body.prepend(bar); }
+    bar.dataset.k = k;
+    bar.setAttribute('role', 'alert');
+    bar.innerHTML = '<span></span><button type="button"></button>';
+    bar.firstChild.textContent = (pv ? 'المعاينة شغالة دلوقتي على المتصفح ده، فالصفحة دي واقفة لحد ما ترجع لحسابك.'
+      : !me ? 'الحساب اتغيّر من صفحة تانية على نفس المتصفح.' : ME.previewing ? 'المعاينة دي خلصت أو اتغيّرت من صفحة تانية.' : 'صلاحيات حسابك اتغيّرت.')
+      + (typed && !pv ? ' لو كاتب هنا حاجة متحفظتش، انسخها الأول.' : '');
+    bar.lastChild.textContent = pv ? 'رجوع لحسابي' : 'حدّث الصفحة';
+    bar.lastChild.addEventListener('click', async () => { if (!pv) return location.reload(); await endPreview(); readAll(true); });
+    fitBar(bar);
   }
   async function readAll(only) { const was = other; if (await sameAccount() && (!only || was)) subs.forEach((set) => set.forEach((f) => f())); }
   // every page that opens tells the others, so they don't wait until someone looks at them
-  try { const ch = new BroadcastChannel('account'); ch.onmessage = () => { readAll(true); }; ch.postMessage(1); } catch (e) {}
+  let ch = null;
+  const tellTabs = () => { try { ch.postMessage(1); } catch (e) {} };
+  try { ch = new BroadcastChannel('account'); ch.onmessage = () => { readAll(true); }; } catch (e) {}
+  tellTabs();
 
   // Live updates from other phones and computers.
   let es = null, wasDown = false;
   function listen() {
-    es = new EventSource('/api/events');
+    es = new EventSource('/api/events' + (ME.key ? '?a=' + ME.key : ''));
     es.onmessage = (ev) => { try { const { c } = JSON.parse(ev.data); (subs.get(c) || []).forEach((f) => f()); } catch (e) {} };
     es.onopen = async () => { if (wasDown) { wasDown = false; await readAll(); window.dispatchEvent(new Event('live-up')); } };
     // The page checks the connection on this and says so. After an error reply (a server restart) the browser gives up by itself.
@@ -143,6 +167,8 @@
   // Every press of «حفظ» gets its own number. If the reply is lost, the same number is sent again, and the
   // server answers with what it already saved instead of saving twice.
   const OFFLINE = 'النت قطع قبل ما الرد يوصل. دوس تاني لما النت يرجع، ومش هتتسجل مرتين.';
+  const MAYBE = 'الحساب المفتوح على المتصفح ده اتغيّر. الحفظ اللي فات ممكن يكون وصل: ارجع لحسابك ودوس حفظ تاني، ومش هيتسجل مرتين.';
+  const maybe = (e) => { if (e.code === 'account_changed') e.msg = MAYBE; throw e; };
   const pending = new Map(); // which form -> {id, json} of a save whose reply never came
   const nap = (ms) => new Promise((ok) => setTimeout(ok, ms));
   async function sure(url, data) {
@@ -152,7 +178,7 @@
       // late: sent again after this many ms. «How long ago» in the data was true at the first try.
       try { return await post(url, k ? { ...data, late: Date.now() - t0 } : data, { signal: stop.signal }); }
       catch (e) {
-        if (e.status && e.status < 500) throw e; // the server answered: refused, and nothing was saved
+        if (e.status && e.status < 500) { e.again = k > 0; throw e; } // the server answered: refused. Again: an earlier try may have been saved
         if (k < 2) { await nap(k ? 2500 : 800); continue; }
         if (!e.status) { e.code = 'unavailable'; e.msg = OFFLINE; }
         e.unknown = true; throw e;
@@ -165,19 +191,26 @@
       const json = JSON.stringify([op, data]);
       let p = pending.get(key);
       if (p && p.json !== json) {
-        const was = await sure('/api/op/settle', { opId: p.id });
+        const was = await sure('/api/op/settle', { opId: p.id }).catch(maybe);
         pending.delete(key); p = null;
         if (was.done) { const e = new Error('saved before'); e.code = 'saved_before'; e.msg = 'الحفظ اللي فات كان وصل واتسجل فعلاً قبل ما النت يقطع، بالبيانات القديمة. راجع السجل الأول، ولو لسه عاوز تسجّل الجديد دوس حفظ تاني.'; e.result = was.result; throw e; }
       }
+      const before = !!p; // a save of this form whose reply never came
       if (!p) { p = { id: genId() + genId(), json }; pending.set(key, p); }
       try { const r = await sure('/api/op', { op, opId: p.id, data }); pending.delete(key); return r; }
-      catch (e) { if (!e.unknown) pending.delete(key); throw e; }
+      catch (e) {
+        // Refused because of who is asking, not because of what was sent: the number stays, so that the next press can't save it twice.
+        const who = e.code === 'account_changed' || e.status === 401;
+        if (!e.unknown && !who) pending.delete(key);
+        if (e.code === 'account_changed' && (before || e.again)) e.msg = MAYBE;
+        throw e;
+      }
     },
     read: (op, data) => { const stop = new AbortController(), t = setTimeout(() => stop.abort(), 30000); return post('/api/op', { op, data }, { signal: stop.signal }).finally(() => clearTimeout(t)); },
     // Was there a save from this form whose reply never came? Asks the server, and closes it if it never arrived.
     settle: async (key) => {
       const p = pending.get(key); if (!p) return null;
-      const r = await sure('/api/op/settle', { opId: p.id });
+      const r = await sure('/api/op/settle', { opId: p.id }).catch(maybe);
       pending.delete(key); return r;
     },
   };
@@ -233,11 +266,14 @@
   window.claude = { use: async (name) => services[name] || null };
 
   // ---------- preview: the general manager sees the app as someone else ----------
-  async function stopPreview() {
-    await post('/api/preview/stop', {}).catch(() => {});
-    try { const o = sessionStorage.getItem('orgBeforePreview'); if (o) localStorage.setItem('org', o); sessionStorage.removeItem('orgBeforePreview'); } catch (e) {}
-    location.reload();
+  // Said without whose page this is: also a page that waits for its account may end the preview.
+  async function endPreview() {
+    await fetch('/api/preview/stop', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-App': '1' }, body: '{}', credentials: 'same-origin' }).catch(() => {});
+    try { const o = localStorage.getItem('orgBeforePreview'); if (o) localStorage.setItem('org', o); localStorage.removeItem('orgBeforePreview'); } catch (e) {}
+    tellTabs();
   }
+  const unsaved = () => { const e = new Event('beforeunload', { cancelable: true }); dispatchEvent(e); return e.defaultPrevented; };
+  async function stopPreview() { await endPreview(); location.reload(); }
   // a general manager of one company: 'orki' or 'gw' (nothing for the one who has both)
   const one = (u) => (u.role === 'admin' && u.scope && Array.isArray(u.scope.companies) && u.scope.companies.length === 1 ? u.scope.companies[0] : '');
   async function openPreviewPicker() {
@@ -257,9 +293,11 @@
       const b = e.target.closest('button'); if (!b) return;
       if (b.hasAttribute('data-x')) return dlg.close();
       try {
-        try { sessionStorage.setItem('orgBeforePreview', localStorage.getItem('org') || 'orki'); } catch (er) {}
+        try { if (!ME.previewing) localStorage.setItem('orgBeforePreview', localStorage.getItem('org') || 'orki'); } catch (er) {}
         await post('/api/preview', b.dataset.u ? { userId: b.dataset.u } : { role: b.dataset.r, ...(b.dataset.o ? { orgs: [b.dataset.o] } : {}) });
         location.reload();
+        // Something isn't saved, and he may choose to stay on the page: then it says how to come back.
+        if (unsaved()) { typed = true; setTimeout(() => { dlg.close(); readAll(true); }, 700); }
       } catch (er) { dlg.querySelector('.pverr').textContent = er.message; }
     });
   }

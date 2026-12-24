@@ -49,9 +49,12 @@ const wrap = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).cat
 // The browser has one signed-in account for all its tabs. A page says in X-Account whose it is: when another tab has signed in
 // as someone else, or started or left the preview, nothing is read or saved from this one under the wrong account.
 const keyOf = (u) => crypto.createHash('sha256').update(JSON.stringify([u.username, u.role, orgsOf(u), [...(keeperWarehouses(u) || [])].sort(), u.previewing ? u.previewing.name : 0])).digest('base64url').slice(0, 16);
+// (Following a restore or a download that has started goes on: those look at whose job it is by themselves.)
 function sameAccount(req) {
-  const k = req.get('X-Account');
-  if (k && k !== keyOf(req.user)) throw new HttpError(409, 'account_changed', 'الحساب اتغيّر من صفحة تانية على نفس المتصفح، فمحصلش حفظ. حدّث الصفحة.');
+  const get = req.method === 'GET';
+  if (get && /^\/api\/(import\/job|export\/state)\//.test(req.path)) return;
+  const k = req.get('X-Account') || (req.path === '/api/events' && req.query.a); // EventSource can't send a header
+  if (k && k !== keyOf(req.user)) throw new HttpError(409, 'account_changed', 'الحساب المفتوح على المتصفح ده اتغيّر، أو صلاحياته اتغيّرت' + (get || req.path === '/api/db/query' || req.path === '/api/db/get' || req.path === '/api/gw' ? '' : '، فمحصلش حفظ') + '. حدّث الصفحة.');
 }
 async function attachUser(req) { if (req.user === undefined) req.user = await userFromRequest(req); return req.user; }
 const needUser = wrap(async (req, res, next) => {

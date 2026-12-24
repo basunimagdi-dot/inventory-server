@@ -34,7 +34,7 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid 
 @media(max-width:600px){.u{grid-template-columns:minmax(0,1fr)}.u .acts{justify-content:start}}
 .tag{display:inline-block;font-size:12px;border-radius:999px;padding:1px 9px;background:var(--soft);margin-inline-start:6px}
 .tag.off{background:#d44c5922;color:var(--r)}
-.msg{min-height:1.5em;margin:10px 0 0;font-size:14px;scroll-margin:24px}.msg.bad{color:var(--r)}.msg.good{color:var(--ok)}
+.msg{min-height:1.5em;margin:10px 0 0;font-size:14px;scroll-margin:24px}.msg.bad{color:var(--r)}.msg.good{color:var(--ok)}#uMsg:not(:empty),#lMsg:not(:empty){position:sticky;bottom:0;z-index:1;padding:8px 0;background:var(--card,#fff)}
 .row>.msg{flex:1 0 100%;min-height:0;margin:0}.row>.msg:empty{position:absolute}
 dialog{border:0;border-radius:16px;padding:18px;width:min(420px,94vw);background:var(--card);color:var(--txt);box-shadow:0 16px 48px #0004}
 .scope{display:grid;gap:6px}.scope:empty{display:none}.scope b{font-size:13px}
@@ -182,7 +182,7 @@ async function api(url, data, method) {
   catch { throw new Error('مفيش اتصال بالسيرفر. اتأكد من النت وجرّب تاني.'); }
   const body = await r.json().catch(() => ({}));
   if (r.status === 401) location.href = '/login';
-  if (!r.ok) { const e = new Error(body.message || (r.status === 413 ? 'الملف كبير قوي.' : 'السيرفر مش بيرد دلوقتي. جرّب كمان دقيقة.')); e.code = body.code; throw e; } // no code: it wasn't our server that answered
+  if (!r.ok) { const e = new Error(body.message || (r.status === 413 ? 'الملف كبير قوي.' : 'السيرفر مش بيرد دلوقتي. جرّب كمان دقيقة.')); e.code = body.code; e.status = r.status; throw e; } // no code: it wasn't our server that answered
   return body;
 }
 // A second press while the first is still on its way does nothing.
@@ -217,13 +217,13 @@ async function loadUsers() {
 
 $('#pvStop').addEventListener('click', once(async () => {
   try { await api('/api/preview/stop', {}); } catch (e) { alert(e.message); return; }
-  try { const o = sessionStorage.getItem('orgBeforePreview'); if (o) localStorage.setItem('org', o); sessionStorage.removeItem('orgBeforePreview'); } catch { /* private window */ }
+  try { const o = localStorage.getItem('orgBeforePreview'); if (o) localStorage.setItem('org', o); localStorage.removeItem('orgBeforePreview'); } catch { /* private window */ }
   location.reload();
 }));
 $('#users').addEventListener('click', once(async (e) => {
   const a = e.target.closest('[data-act]'), p = e.target.closest('[data-pw]'), g = e.target.closest('[data-perm]');
   if (g) { const u = USERS.find((x) => String(x.id) === g.dataset.perm); permFor = u; $('#permT').textContent = 'صلاحيات ' + (u.name || u.username); $('#permRole').innerHTML = roleOptions(u.role); $('#permScope').innerHTML = scopeHTML(u.role, u.scope, 'pm'); $('#permErr').textContent = ''; $('#permDlg').showModal(); }
-  if (a) { try { await api('/api/users/' + a.dataset.act, { active: a.dataset.on === '1' }); say($('#uMsg'), a.dataset.on === '1' ? 'الحساب اتفعّل.' : 'الحساب اتوقف، واتقفلت جلساته.', true); } catch (err) { say($('#uMsg'), err.message); } loadUsers(); }
+  if (a) { try { await api('/api/users/' + a.dataset.act, { active: a.dataset.on === '1' }); say($('#uMsg'), a.dataset.on === '1' ? 'الحساب اتفعّل.' : 'الحساب اتوقف، واتقفلت جلساته.', true); } catch (err) { say($('#uMsg'), err.message); } loadUsers().catch(() => {}); }
   if (p) { pwFor = p.dataset.pw; $('#pwDlgT').textContent = 'كلمة سر جديدة لـ ' + p.dataset.n; $('#pwDlgIn').value = ''; $('#pwDlgErr').textContent = ''; $('#pwDlg').showModal(); }
 }));
 $('#pwDlgX').addEventListener('click', () => $('#pwDlg').close());
@@ -233,7 +233,7 @@ $('#nuRole').addEventListener('change', () => { $('#nuScope').innerHTML = scopeH
 $('#permF').addEventListener('submit', once(async (e) => {
   const role = $('#permRole').value, scope = readScope($('#permScope'), 'pm');
   if (noOrg(role, scope)) { $('#permErr').textContent = NO_ORG; return; }
-  try { const r = await api('/api/users/' + permFor.id, { role, scope }); $('#permDlg').close(); say($('#uMsg'), r.same ? 'مفيش حاجة اتغيّرت في صلاحياته.' : 'اتحفظت الصلاحيات. المستخدم هيحتاج يدخل تاني.', true); loadUsers(); }
+  try { const r = await api('/api/users/' + permFor.id, { role, scope }); $('#permDlg').close(); say($('#uMsg'), r.same ? 'مفيش حاجة اتغيّرت في صلاحياته.' : 'اتحفظت الصلاحيات. المستخدم هيحتاج يدخل تاني.', true); loadUsers().catch(() => {}); }
   catch (err) { $('#permErr').textContent = err.message; }
 }));
 $('#pwDlgF').addEventListener('submit', once(async (e) => {
@@ -242,7 +242,7 @@ $('#pwDlgF').addEventListener('submit', once(async (e) => {
 $('#newU').addEventListener('submit', once(async (e) => {
   const f = e.target, role = f.role.value, scope = readScope($('#nuScope'), 'nu');
   if (noOrg(role, scope)) { say($('#uMsg'), NO_ORG); return; }
-  try { await api('/api/users', { name: f.name.value, username: f.username.value, role, scope, password: f.password.value }); f.reset(); $('#nuRole').value = 'keeper'; $('#nuScope').innerHTML = scopeHTML('keeper', {}, 'nu'); say($('#uMsg'), 'المستخدم اتضاف.', true); loadUsers(); } catch (err) { say($('#uMsg'), err.message); }
+  try { await api('/api/users', { name: f.name.value, username: f.username.value, role, scope, password: f.password.value }); f.reset(); $('#nuRole').value = 'keeper'; $('#nuScope').innerHTML = scopeHTML('keeper', {}, 'nu'); say($('#uMsg'), 'المستخدم اتضاف.', true); loadUsers().catch(() => {}); } catch (err) { say($('#uMsg'), err.message); }
 }));
 $('#pwF').addEventListener('submit', once(async (e) => {
   const f = e.target;
@@ -420,7 +420,11 @@ async function sendFile(file, zipped, m) {
 async function work(url, m) {
   const job = Array.from(crypto.getRandomValues(new Uint8Array(15)), (b) => (b % 36).toString(36)).join('');
   for (let k = 0, miss = 0, on = false; ; k++) {
-    let j; try { if (!on) { await api(url + '&job=' + job, {}); on = true; } j = await api('/api/import/job/' + job); miss = 0; } catch (err) { if (err.code || ++miss > 40) throw err; await nap(3000); continue; }
+    let j; try { if (!on) { await api(url + '&job=' + job, {}); on = true; } j = await api('/api/import/job/' + job); miss = 0; } catch (err) {
+      // the job goes on by itself on the server, whoever is signed in here now
+      if (on && !url.includes('check=1') && [401, 403, 409].includes(err.status)) throw new Error('مقدرتش أتابع لأن الحساب المفتوح على المتصفح ده اتغيّر. الاسترجاع ممكن يكون كمّل لوحده: ادخل بحسابك وبص في سجل التعديلات.');
+      if (err.code || ++miss > 40) throw err; await nap(3000); continue;
+    }
     if (j.done) return j.result;
     if (j.step) say(m, j.step + (j.of ? ' ' + j.n + ' من ' + j.of : '') + '…', true);
     await nap(k < 5 ? 250 : 1200);

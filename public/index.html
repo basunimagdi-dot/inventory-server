@@ -1021,7 +1021,7 @@ function lsBack(more){const c=curCount;let n=0;for(const x of lsAll(c.id)){const
   lsPut();return n}
 /* sends what is left on this device for drafts that aren't open here */
 async function lsPush(){if(lsBusy||!ops||!lsOn()||netBad||!countsIn)return;lsBusy=true;try{for(const x of lsAll()){const{k,id,e,s}=x;if(curCount?.id===id)continue;if(lsLive(x)){lsWait();continue}let c=counts.find(x=>x.id===id),st=c?.status;
-    if(!c)try{st=(await ops.read('count.check',{id})).status}catch(x){if(x.status!==404&&x.status!==403)continue;st=''}
+    if(!c)try{st=(await ops.read('count.check',{id})).status}catch(x){if(!['not_found','permission_denied'].includes(x.body?.code))continue;st=''}
     const L=Object.entries(e.lines||{});if(st!=='draft'){await lostNote(L.concat(keepL(e.ans)),e,st);lsDrop(k);continue}if(!c)continue;
     const cv=i=>ceV(c.lines,i),L1=L.filter(([i,[,v]])=>cv(i)!==v),free=([i,[f]])=>cv(i)===f||isMine(id,i,cv(i),(e.t||{})[i]),send=L1.filter(free),keep=L1.filter(x=>!free(x)),rev=e.rev||{},ans=ansNew(e.ans,c,id).o,an=Object.keys(ans).length,ln=Object.fromEntries(send.map(([i,[,v]])=>[i,[cv(i),v]]));
     try{if(send.length||an||Object.keys(rev).length){mnPut(id,mnOf(ln,ans.keep),e.t,true);const r=await act('ls'+(++ceNo),'count.save',{id,lines:ln,ages:agesOf(ln,e.t),reviewed:rev,...ans});ceGot(id,r.v,ln,{reviewed:rev,...ans})}}catch{continue}
@@ -1036,8 +1036,11 @@ function ceLost(c){const b=curCount;if(b.status!=='draft'||b.id===ceGone)return;
 const ceLeft=()=>!!curCount&&curCount.status==='draft'&&lsOn()&&(Object.keys(ceDiff()).some(k=>!(k in ceHold))||Object.keys(revDiff()).length>0||Object.keys(ansDiff()).length>0);
 /* after every change: kept on the device at once, sent to the server when typing stops for 3 seconds (or after 15 seconds of typing) */
 function ceDirty(){lsPut();ceErr='';ceSt();clearTimeout(ceT);if(!ceLeft()){ceT0=0;return}ceT0=ceT0||Date.now();ceT=setTimeout(ceAuto,Math.max(200,Math.min(3000,ceT0+15000-Date.now())))}
+const ACC='الحساب المفتوح على المتصفح ده',accTxt=e=>e?.code==='account_changed'?ACC+' اتغيّر'+(lsBad?'. متقفلش الصفحة.':'. أرقامك محفوظة على الجهاز.'):'';
+/* the first account is back (public/shim.js): what it refused meanwhile goes on */
+addEventListener('account-back',()=>{document.querySelectorAll('.err').forEach(x=>{if(x.textContent.includes(ACC))x.textContent=''});ceErr='';if(curCount)ceSt();if(ceLeft())ceAuto();lsPush()});
 async function ceAuto(){clearTimeout(ceT);ceT0=0;if(!ceLeft()||netBad){ceSt();return}try{await ceSend()}catch{}}
-function ceSt(){const e=$('#ceSt'),c=curCount;if(!c||c.status!=='draft'||ceRO()){e.textContent='';return}const h=Object.keys(ceHold).length,l=ceLeft(),bd=badIds().length;
+function ceSt(){const e=$('#ceSt'),c=curCount;if(!c||c.status!=='draft'||ceRO()){e.textContent='';return}const h=Object.keys(ceHold).length,l=ceLeft(),bd=badIds().length;if(!l)ceErr='';
   const[m,k]=!lsOn()?['معاينة: مفيش حاجة بتتحفظ','']:ceErr?['محصلش حفظ: '+ceErr,'wait']:netBad&&(l||ceBusy)?[lsBad?'مش متصل. متقفلش الصفحة، الأرقام لسه متحفظتش':'مش متصل، الأرقام محفوظة على الجهاز','wait']:bd?['فيه رقم بالسالب متحفظش','wait']:ceBusy||l?['بيتحفظ…','']:h?['فيه رقم محتاج تختاره','wait']:ceDone?['✓ اتحفظ','ok']:['',''];
   e.textContent=m;e.className=k;netSay()}
 /* what the balance was when the item was counted: movements since then are not part of the difference */
@@ -1084,11 +1087,11 @@ function ceSend(){const id=curCount.id,go=async(k=0)=>{const c=curCount;let more
     try{const r=await act('cs'+(++ceNo),'count.save',{id,lines,ages:agesOf(lines,ceAt),reviewed,...ans});ceGot(id,r.v,lines,{reviewed,...ans});if(curCount?.id!==id)return;mnPut(id,mn);
       if(num(r.v)>=num(curCount.v))curCount.lines=withLines(curCount.lines,lines); /* else a late answer: the screen has a newer copy already */
       curCount.reviewed={...(curCount.reviewed||{}),...reviewed};for(const k in ans)Object.assign(ceBase[k],ans[k]);if(Object.keys(lines).length){for(const k in lines)if(k in ceLater){ceLater={...ceLater};delete ceLater[k];ceLtR=true}ceCheck()}if(num(r.v)<num(curCount.v))ceOld();curCount.v=Math.max(num(curCount.v),num(r.v));ceErr='';ceDone=true}
-    catch(e){if(!e.unknown)mnPut(id,mn);if(curCount?.id===id){if(e.body?.clash)more=ceTake(e)&&k<3;else if(e.unknown&&!e.status)netProbe();else{ceErr=errTxt(e);if(e.unknown||e.status===429){clearTimeout(ceT);ceT=setTimeout(()=>{ceErr='';ceAuto()},10000)}}}if(!more)throw e}
+    catch(e){if(!e.unknown&&!accTxt(e))mnPut(id,mn);if(curCount?.id===id){if(e.body?.clash)more=ceTake(e)&&k<3;else if(e.unknown&&!e.status)netProbe();else{ceErr=accTxt(e)||errTxt(e);if(e.unknown||e.status===429){clearTimeout(ceT);ceT=setTimeout(()=>{ceErr='';ceAuto()},10000)}}}if(!more)throw e}
     finally{ceBusy--;for(const k of Object.keys(lines))delete ceSent[k];if(curCount?.id===id){lsPut();ceSt();if(!ceErr&&!netBad&&ceLeft())ceDirty()}}
     if(more)return go(k+1)};
   const p=ceChain.then(()=>go());ceChain=p.catch(()=>{});return p}
-const ceQuiet=()=>{lsPut();return ceSend().catch(e=>{if(!e.shown)toast(e.unknown&&!e.status&&!lsBad?'مش متصل. اختيارك محفوظ على الجهاز، وهيتحفظ لوحده لما النت يرجع.':'محصلش حفظ. '+errTxt(e))})};
+const ceQuiet=()=>{lsPut();return ceSend().catch(e=>{if(!e.shown)toast(e.unknown&&!e.status&&!lsBad?'مش متصل. اختيارك محفوظ على الجهاز، وهيتحفظ لوحده لما النت يرجع.':'محصلش حفظ. '+(accTxt(e)||errTxt(e)))})};
 /* its number in the file couldn't be used, and the right one isn't written yet */
 const noNum=(c,id)=>!!(c.flags||{})[id]&&!ceRev[id]&&!(id in ceVals)&&(c.keep||{})[id]==null;
 function missAll(c,vals){return items.filter(i=>inCat(i,c.wh)&&ceSys(i,c.wh)>1e-9&&!(i.id in vals)&&!noNum(c,i.id))}
