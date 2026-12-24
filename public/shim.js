@@ -364,11 +364,12 @@
     .role-keeper [data-qa=costs],.role-keeper #nav a[href="#costs"],.role-keeper #nav a[href="#setup"],.role-keeper #moreGrid a[href="#costs"],.role-keeper #moreGrid a[href="#setup"]{display:none!important}
     .role-viewer #ceApply,.role-viewer [data-apply],.role-viewer #cardFix,.role-viewer #cardEd,.role-viewer #cardMv,.role-viewer #addItem,.role-viewer #toCosts,
     .role-viewer #qa,.role-viewer #v-count>.tb,.role-viewer #scanBtn,.role-viewer #newCount,.role-viewer #ceSave,.role-viewer #ceDel,.role-viewer #ceRevBar,.role-viewer :is(#ceExtra,#ceTable) :is(button,select),
-    .role-viewer #nav a[href="#setup"],.role-viewer #moreGrid a[href="#setup"],.role-viewer #v-setup,.role-keeper #v-setup,.nocost #v-costs,.role-viewer [data-wscan]:has(.dot.none) small,.role-keeper #delItem{display:none!important}
+    .role-viewer #nav a[href="#setup"],.role-viewer #moreGrid a[href="#setup"],.role-viewer #v-setup,.role-keeper #v-setup,.nocost #v-costs,.role-keeper #delItem{display:none!important}
+    .role-viewer [data-wscan]:has(.dot.none) small{display:none!important}
     .role-viewer [data-wscan],.role-viewer :is(#ceExtra,#ceTable) input{pointer-events:none}
     .role-viewer :is(#ceExtra,#ceTable) input{border-color:transparent!important;background:transparent!important}`;
-  css.textContent += '.nocost #toCosts,.nocost [data-qa=costs],.nocost #nav a[href="#costs"],.nocost #moreGrid a[href="#costs"],.nocost label.fl:has(input[name=cost]),.nocost #costKg{display:none!important}';
-  if (ORGS.length < 2) css.textContent += '.orgs{display:none!important}#moreDlg .secT:has(+.orgs){display:none!important}'; // one company: nothing to switch between. Two rules: a browser that doesn't know :has() drops the second alone
+  css.textContent += '.nocost #toCosts,.nocost [data-qa=costs],.nocost #nav a[href="#costs"],.nocost #moreGrid a[href="#costs"],.nocost #costKg{display:none!important}.nocost label.fl:has(input[name=cost]){display:none!important}';
+  if (ORGS.length < 2) css.textContent += '.orgs{display:none!important}#moreDlg .secT:has(+.orgs){display:none!important}'; // one company: nothing to switch between. A rule with :has() stands alone: a browser that doesn't know it drops the whole rule
   document.head.appendChild(css);
   // A preview button in the top bar, for the general manager.
   function previewButton() {
