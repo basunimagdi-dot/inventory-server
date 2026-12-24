@@ -2222,9 +2222,11 @@ $('#revBody').addEventListener('keydown',e=>{if(e.key==='Enter'&&['revQ','revN',
 /* Shown on every screen, phones too. A failed request or a cut live stream is only a hint: the server itself is asked before saying so */
 let netBad=false,netT=null,netOn=false,dataIn=false,countsIn=false,ceBack=true;const fetch0=window.fetch.bind(window);
 window.fetch=async(...a)=>{try{const r=await fetch0(...a);if(netBad)netProbe();return r}catch(e){netProbe();throw e}};
-async function netProbe(){if(netOn)return;netOn=true;clearTimeout(netT);let ok=false;const c=new AbortController(),t=setTimeout(()=>c.abort(),8000);try{ok=(await fetch0('/healthz',{cache:'no-store',signal:c.signal})).ok}catch{}clearTimeout(t);netOn=false;
-  const was=netBad;netBad=!ok;clearTimeout(netT);netT=setTimeout(()=>{if(!document.hidden)netProbe()},ok?30000:4000);netSay();ceSt();
-  if(was&&ok){document.dispatchEvent(new Event('visibilitychange'));if(ceLeft())ceAuto();lsPush()}} /* the lists are read again, and what was typed meanwhile is sent */
+async function netProbe(){if(netOn)return;netOn=true;clearTimeout(netT);let ok=false,slow=false;const c=new AbortController(),t=setTimeout(()=>c.abort(),8000);try{ok=(await fetch0('/healthz',{cache:'no-store',signal:c.signal})).ok}catch{
+    /* no answer in time while the lists are still coming in: the line is slow, not down */
+    if(c.signal.aborted&&Date.now()-(window.lastByte?.()||0)<8000)ok=slow=true}clearTimeout(t);netOn=false;
+  const was=netBad;netBad=!ok;clearTimeout(netT);netT=setTimeout(()=>{if(!document.hidden)netProbe()},ok&&!slow?30000:4000);netSay();ceSt();
+  if(was&&ok){if(!slow)document.dispatchEvent(new Event('visibilitychange'));if(ceLeft())ceAuto();lsPush()}} /* the lists are read again, and what was typed meanwhile is sent */
 function netSay(){const n=$('#net');document.body.classList.toggle('off',netBad);n.hidden=!netBad;if(!netBad){if(dataIn)setSt('متصل',true);return}
   setSt('مش متصل');const k=ceLeft()||lsAll().length;n.textContent=k?(lsBad?'مش متصل. متقفلش الصفحة، الأرقام لسه متحفظتش':'مش متصل، الأرقام محفوظة على الجهاز'):'مش متصل بالسيرفر. اللي قدامك آخر حاجة وصلت، والحفظ واقف لحد ما النت يرجع'}
 for(const e of ['online','offline','live-down','live-up'])addEventListener(e,()=>netProbe());netT=setTimeout(netProbe,30000);

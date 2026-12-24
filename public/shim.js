@@ -13,7 +13,7 @@
 
   const OUT = 'اتسجل خروجك من البرنامج. اللي كتبته لسه قدامك: افتح البرنامج في صفحة تانية وسجّل دخول، وارجع احفظ من هنا.';
   let signedOut = false;
-  const READ = { limit: 25000 }; // a list that is on the screen already
+  const READ = { limit: 25000 };
   function apiError(status, body) {
     // Signed out. Once: with an unsaved invoice the browser asks before leaving, and he may stay and sign in from another page.
     if (status === 401 && !signedOut) {
@@ -28,13 +28,28 @@
     if (e.code === 'account_changed') sameAccount();
     return e;
   }
-  // limit: how long to wait for an answer to begin. On a phone that wakes up an old connection can be dead without a word.
+  // limit: given up when nothing at all has arrived on this page for so long. On a phone that wakes up an old connection can be dead
+  // without a word; on a slow line a list may wait long behind the others, and that isn't given up.
+  let lastByte = 0;
+  window.lastByte = () => lastByte;
   async function post(url, data, { limit, ...opts } = {}) {
-    let t = null;
-    if (limit) { const stop = new AbortController(); opts.signal = stop.signal; t = setTimeout(() => stop.abort(), limit); }
-    const r = await fetch(url, Object.assign({ method: 'POST', headers: H, body: JSON.stringify(data), credentials: 'same-origin' }, opts)).finally(() => clearTimeout(t));
-    let body = null, cut = false;
-    try { body = await r.json(); } catch (e) { cut = true; }
+    let t = null, r, body = null, cut = false, own = 0;
+    if (limit) {
+      const stop = new AbortController(), t0 = Date.now(); opts.signal = stop.signal;
+      // its own connection may be dead while others go on: twice as long once it has begun, much longer while it may still be waiting its turn
+      t = setInterval(() => { const now = Date.now(); if (now - Math.max(t0, lastByte) > limit || now - (own || t0) > limit * (own ? 2 : 8)) stop.abort(); }, 1000);
+    }
+    try {
+      r = await fetch(url, Object.assign({ method: 'POST', headers: H, body: JSON.stringify(data), credentials: 'same-origin' }, opts));
+      own = lastByte = Date.now();
+      try {
+        if (limit && r.body && r.body.getReader) {
+          const rd = r.body.getReader(), dec = new TextDecoder(); let x = '';
+          for (;;) { const { done, value } = await rd.read(); if (done) break; own = lastByte = Date.now(); x += dec.decode(value, { stream: true }); }
+          body = JSON.parse(x + dec.decode());
+        } else { body = await r.json(); lastByte = Date.now(); }
+      } catch (e) { cut = true; }
+    } finally { clearInterval(t); }
     if (!r.ok) throw apiError(r.status, body);
     if (cut) throw new Error('cut reply'); // the line went down half way through the answer: the same as no answer
     signedOut = false;
@@ -81,12 +96,12 @@
   }
   // Runs a read now, and again whenever one of these collections changes. Returns the function that stops it.
   function watch(cols, run, next, error) {
-    let alive = true, busy = false, again = false, timer = null, shown = false;
+    let alive = true, busy = false, again = false, timer = null;
     const refresh = async () => {
       if (!alive || other) return;
       if (busy) { again = true; return; }
       busy = true;
-      try { const s = await run(shown ? READ : {}); if (alive) { shown = true; next(s); } } // the first time a slow connection may take as long as it needs
+      try { const s = await run(READ); if (alive) next(s); }
       catch (e) {
         if (e && e.code === 'account_changed') return; // what was read stays on the screen
         if (alive && error) error(e);
@@ -291,7 +306,7 @@
   // Said without whose page this is: also a page that waits for its account may end the preview.
   async function endPreview() {
     await fetch('/api/preview/stop', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-App': '1' }, body: '{}', credentials: 'same-origin' }).catch(() => {});
-    try { const o = localStorage.getItem('orgBeforePreview'); if (o) localStorage.setItem('org', o); localStorage.removeItem('orgBeforePreview'); } catch (e) {}
+    try { const o = localStorage.getItem('orgBeforePreview') || sessionStorage.getItem('orgBeforePreview'); sessionStorage.removeItem('orgBeforePreview'); if (o) localStorage.setItem('org', o); localStorage.removeItem('orgBeforePreview'); } catch (e) {}
     tellTabs();
   }
   const unsaved = () => { const e = new Event('beforeunload', { cancelable: true }); dispatchEvent(e); return e.defaultPrevented; };

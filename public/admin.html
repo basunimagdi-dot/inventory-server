@@ -217,7 +217,7 @@ async function loadUsers() {
 
 $('#pvStop').addEventListener('click', once(async () => {
   try { await api('/api/preview/stop', {}); } catch (e) { alert(e.message); return; }
-  try { const o = localStorage.getItem('orgBeforePreview'); if (o) localStorage.setItem('org', o); localStorage.removeItem('orgBeforePreview'); } catch { /* private window */ }
+  try { const o = localStorage.getItem('orgBeforePreview') || sessionStorage.getItem('orgBeforePreview'); if (o) localStorage.setItem('org', o); localStorage.removeItem('orgBeforePreview'); } catch { /* private window */ }
   location.reload();
 }));
 $('#users').addEventListener('click', once(async (e) => {
