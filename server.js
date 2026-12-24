@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { pool, migrate } from './lib/db.js';
-import { COLLECTIONS, ROLES, ROLE_NAMES, PREVIEW_REFUSAL, HIDDEN_FIELDS, canRead, canReadCollection, writeRefusal, redact, protectHidden, orgsOf, mayUpload, mayReadPhotos } from './lib/rules.js';
+import { COLLECTIONS, ROLES, ROLE_NAMES, PREVIEW_REFUSAL, HIDDEN_FIELDS, canRead, canReadCollection, writeRefusal, redact, protectHidden, ORGS, orgsOf, isOwner, notYours, roleName, mayFinance, mayUpload, mayReadPhotos } from './lib/rules.js';
 import {
   COOKIE, cookieOptions, createSession, endSession, userFromRequest, ensureFirstAdmin,
   hashPassword, checkPassword, checkLogin, passwordProblem, loginTry, loginOk, rememberDevice, passwordTry, passwordOk, cleanLogins,
@@ -50,9 +50,10 @@ const needUser = wrap(async (req, res, next) => {
   if (!(await attachUser(req))) throw new HttpError(401, 'unauthenticated', 'سجّل دخول الأول.');
   next();
 });
+// Users, upload links, backups and the log hold both companies: only for the general manager of both.
 const needAdmin = wrap(async (req, res, next) => {
   if (!(await attachUser(req))) throw new HttpError(401, 'unauthenticated', 'سجّل دخول الأول.');
-  if (req.user.realRole !== 'admin') throw new HttpError(403, 'forbidden', 'الصفحة دي للمدير بس.');
+  if (!req.user.owner) throw new HttpError(403, 'forbidden', req.user.realRole === 'admin' ? 'الصفحة دي فيها بيانات الشركتين، فهي للمدير العام اللي ليه الشركتين بس.' : 'الصفحة دي للمدير بس.');
   // In preview nothing is saved from this page either; moving from one preview to another is the only thing left.
   if (req.method !== 'GET' && req.path !== '/api/preview') noPreview(req);
   next();
@@ -75,9 +76,10 @@ function sendPage(res, html) {
   res.type('html').send(html);
 }
 const page = (f) => fs.readFileSync(pub(f), 'utf8');
+// What the page knows about the user. It only hides what the server refuses anyway.
+const meOf = (user) => ({ username: user.username, name: user.name, role: user.role, roleName: roleName(user), realRole: user.realRole, owner: user.owner, previewing: user.previewing || null, orgs: orgsOf(user), finance: mayFinance(user), scope: user.scope || {} });
 function pageFor(user) {
-  const me = JSON.stringify({ username: user.username, name: user.name, role: user.role, roleName: ROLE_NAMES[user.role], realRole: user.realRole, previewing: user.previewing || null, orgs: orgsOf(user), scope: user.scope || {} })
-    .replace(/</g, '\\u003c');
+  const me = JSON.stringify(meOf(user)).replace(/</g, '\\u003c');
   const inject = `<link rel="manifest" href="/manifest.webmanifest">\n<link rel="icon" href="/icon-192.png">\n<link rel="apple-touch-icon" href="/icon-180.png">\n<meta name="apple-mobile-web-app-title" content="المخازن">\n<script>window.__ME=${me};</script>\n<script src="/shim.js"></script>\n`;
   return page('index.html').replace('<title>', () => inject + '<title>');
 }
@@ -93,7 +95,7 @@ app.get('/login', wrap(async (req, res) => {
 }));
 app.get('/admin', wrap(async (req, res) => {
   if (!(await attachUser(req))) return res.redirect('/login');
-  if (req.user.realRole !== 'admin') return res.redirect('/');
+  if (!req.user.owner) return res.redirect('/');
   sendPage(res.set('Cache-Control', 'no-store'), page('admin.html'));
 }));
 // The barcode library is ours too, so labels don't depend on another site (licence next to it).
@@ -129,10 +131,7 @@ app.post('/api/logout', wrap(async (req, res) => {
   if (u) await endSession(u.token);
   res.clearCookie(COOKIE, { path: '/' }).json({ ok: true });
 }));
-app.get('/api/me', needUser, (req, res) => {
-  const { username, name, role, scope, realRole, previewing } = req.user;
-  res.json({ username, name, role, roleName: ROLE_NAMES[role], realRole, previewing: previewing || null, orgs: orgsOf(req.user), scope: scope || {} });
-});
+app.get('/api/me', needUser, (req, res) => res.json(meOf(req.user)));
 app.post('/api/me/password', needUser, express.json({ limit: '10kb' }), wrap(async (req, res) => {
   noPreview(req);
   const { current, next: nw } = req.body || {};
@@ -176,17 +175,17 @@ function stripDeletes(o) {
 }
 
 // Live updates: every open page listens here and re-reads a collection when it changes.
-const listeners = new Set();
+const listeners = new Map(); // open connection -> its user
 function broadcast(collection) {
   if (collection === 'warehouses') whOrgs = null;
   const msg = `data: ${JSON.stringify({ c: collection })}\n\n`;
-  for (const res of listeners) res.write(msg);
+  for (const [res, user] of listeners) if (canReadCollection(user, collection)) res.write(msg);
 }
 app.get('/api/events', needUser, (req, res) => {
   res.set({ 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive', 'X-Accel-Buffering': 'no' });
   res.flushHeaders();
   res.write('retry: 3000\n\n');
-  listeners.add(res);
+  listeners.set(res, req.user);
   const ping = setInterval(() => res.write(': ping\n\n'), 25e3);
   req.on('close', () => { clearInterval(ping); listeners.delete(res); });
 });
@@ -208,9 +207,24 @@ app.post('/api/db/query', needUser, express.json({ limit: '50kb' }), wrap(async 
     params.push(f, JSON.stringify(v ?? null));
     conds.push(`data -> $${params.length - 1} ${op === '==' ? '=' : op} $${params.length}::jsonb`);
   }
+  // Another company's records are left out here, before the limit: otherwise a missing row would tell that one is there.
+  const both = isOwner(req.user), whOrg = both ? {} : await warehouseOrgs();
+  let notMine = () => 'true';
+  if (!both) {
+    const mine = orgsOf(req.user);
+    if (collection === 'items' || collection === 'warehouses') {
+      params.push(mine);
+      conds.push(`coalesce(nullif(data->>'org', ''), 'orki') = ANY($${params.length})`);
+    } else if (['moves', 'counts', 'inbox'].includes(collection)) {
+      params.push(Object.keys(whOrg).filter((id) => !mine.includes(whOrg[id])));
+      const n = params.length;
+      notMine = (d) => `coalesce(${d}->>'wh', '') <> ALL($${n})`;
+      conds.push(notMine('data'));
+    }
+  }
   // org: movements of one company only, so a stocktake in the factory doesn't push Golden Wave's out of the latest ones
   if (org && collection === 'moves') {
-    const wo = await warehouseOrgs(), known = Object.keys(wo);
+    const wo = both ? await warehouseOrgs() : whOrg, known = Object.keys(wo);
     params.push(known.filter((id) => wo[id] === org), known, org);
     const n = params.length; // a warehouse that is gone for good is placed by its item
     conds.push(`(data->>'wh' = ANY($${n - 2}) OR (NOT data->>'wh' = ANY($${n - 1}) AND data->>'itemId' IN (SELECT i.id FROM docs i WHERE i.collection = 'items' AND coalesce(i.data->>'org','orki') = $${n})))`);
@@ -218,8 +232,8 @@ app.post('/api/db/query', needUser, express.json({ limit: '50kb' }), wrap(async 
   // recent: every draft, the last approved stocktake of each warehouse, and the latest ones
   if (collection === 'counts' && Number(recent) > 0) {
     params.push(Math.min(Math.floor(Number(recent)), 5000));
-    conds.push(`(data->>'status' = 'draft' OR id IN (SELECT DISTINCT ON (c.data->>'wh') c.id FROM docs c WHERE c.collection = 'counts' AND c.data->>'status' = 'applied' ORDER BY c.data->>'wh', c.data->>'date' DESC, c.data->'at' DESC)
-      OR id IN (SELECT c.id FROM docs c WHERE c.collection = 'counts' ORDER BY c.data->>'date' DESC, c.data->'at' DESC LIMIT $${params.length}))`);
+    conds.push(`(data->>'status' = 'draft' OR id IN (SELECT DISTINCT ON (c.data->>'wh') c.id FROM docs c WHERE c.collection = 'counts' AND ${notMine('c.data')} AND c.data->>'status' = 'applied' ORDER BY c.data->>'wh', c.data->>'date' DESC, c.data->'at' DESC)
+      OR id IN (SELECT c.id FROM docs c WHERE c.collection = 'counts' AND ${notMine('c.data')} ORDER BY c.data->>'date' DESC, c.data->'at' DESC LIMIT $${params.length}))`);
   }
   let sql = `SELECT id, data FROM docs WHERE ${conds.join(' AND ')}`;
   if (orderBy) {
@@ -231,7 +245,6 @@ app.post('/api/db/query', needUser, express.json({ limit: '50kb' }), wrap(async 
   const n = Number(limit);
   if (n > 0) sql += ` LIMIT ${Math.min(Math.floor(n), 25000)}`;
   const { rows } = await pool.query(sql, params);
-  const whOrg = req.user.role === 'admin' ? {} : await warehouseOrgs();
   res.json({ docs: rows.filter((r) => canRead(req.user, collection, r.data, whOrg, r.id)).map((r) => ({ id: r.id, data: redact(req.user, collection, r.data) })) });
 }));
 
@@ -240,7 +253,7 @@ app.post('/api/db/get', needUser, express.json({ limit: '10kb' }), wrap(async (r
   checkCollection(collection); checkId(id);
   const { rows } = await pool.query('SELECT data FROM docs WHERE collection = $1 AND id = $2', [collection, id]);
   const d = rows[0]?.data;
-  const ok = d && canRead(req.user, collection, d, req.user.role === 'admin' ? {} : await warehouseOrgs(), id);
+  const ok = d && canRead(req.user, collection, d, isOwner(req.user) ? {} : await warehouseOrgs(), id);
   res.json(ok ? { exists: true, data: redact(req.user, collection, d) } : { exists: false });
 }));
 
@@ -276,8 +289,16 @@ app.post('/api/gw', needUser, express.json({ limit: '10kb' }), wrap(async (req, 
   const what = req.body?.what;
   if (!Object.hasOwn(GW, what)) throw new HttpError(400, 'invalid_argument', 'طلب غير صالح.');
   if (req.user.role !== 'admin') throw new HttpError(403, 'permission_denied', 'حسابات جولدن ويف للمدير العام بس.');
+  if (!orgsOf(req.user).includes('gw')) throw new HttpError(403, 'permission_denied', notYours(req.user));
   res.json(await GW[what](req.body));
 }));
+
+// «التحليل المالي»: every address of it passes here first.
+app.use('/api/finance', needUser, (req, res, next) => {
+  if (mayFinance(req.user)) return next();
+  next(new HttpError(403, 'permission_denied', req.user.previewing ? 'التحليل المالي مقفول في وضع المعاينة. ارجع لحسابك.' : req.user.role === 'admin' ? notYours(req.user) : 'التحليل المالي للمدير العام بس.'));
+});
+app.get('/api/finance/state', (req, res) => res.set('Cache-Control', 'no-store').json({ reports: 0 }));
 
 // The app's actions: checked, calculated and saved here in one step (lib/ops.js).
 app.post('/api/op', needUser, express.json({ limit: '5mb' }), wrap(async (req, res) => {
@@ -300,10 +321,11 @@ app.post('/api/assets', needUser, express.raw({ type: () => true, limit: '12mb' 
 // Anything else gets the same answer as a file that isn't there.
 const FILE_OF = `SELECT collection AS c, id, data - 'lines' - 'moveIds' AS d FROM docs WHERE collection = 'items' AND data->>'photo' = $1 AND data->>'photo' <> ''
   UNION ALL SELECT collection, id, jsonb_build_object('wh', data->'wh', 'org', data->'org') FROM docs WHERE collection = 'counts' AND data->'photos' ? $1
+  UNION ALL SELECT collection, id, '{}' FROM docs WHERE collection = 'settings' AND data->>'logo' = $1 AND $1 <> ''
   UNION ALL SELECT collection, id, jsonb_build_object('wh', data->'wh') FROM docs WHERE collection = 'inbox' AND data->'files' @> jsonb_build_array(jsonb_build_object('id', $1::text))`;
 let whOrgs = null; // kept until a warehouse changes: a page of items asks for hundreds of pictures at once
 async function mayOpen(user, id, a) {
-  if (user.role === 'admin' || (a.created_by === user.username && a.fresh)) return true;
+  if (isOwner(user) || (a.created_by === user.username && a.fresh)) return true;
   const { rows } = await pool.query(FILE_OF, [id]);
   const wo = rows.length ? await (whOrgs ||= warehouseOrgs().catch((e) => { whOrgs = null; throw e; })) : null;
   return rows.some((r) => canRead(user, r.c, r.d, wo, r.id));
@@ -484,6 +506,7 @@ app.post('/api/links/:id', needAdmin, express.json({ limit: '10kb' }), wrap(asyn
 app.post('/api/items/fill-codes', needUser, wrap(async (req, res) => {
   if (req.user.previewing) throw new HttpError(403, 'permission_denied', PREVIEW_REFUSAL);
   if (!['admin', 'wh_manager'].includes(req.user.role)) throw new HttpError(403, 'permission_denied', 'مش مسموح.');
+  if (!orgsOf(req.user).includes('orki')) throw new HttpError(403, 'permission_denied', notYours(req.user));
   const whsList = await orkimWarehouses();
   const client = await pool.connect();
   let given = [];
@@ -514,16 +537,18 @@ app.post('/api/items/fill-codes', needUser, wrap(async (req, res) => {
 
 // ---------- preview: the general manager sees the app as someone else ----------
 app.post('/api/preview', needAdmin, express.json({ limit: '10kb' }), wrap(async (req, res) => {
-  const { userId, role } = req.body || {};
+  const { userId, role, orgs } = req.body || {};
   let preview;
   if (userId) {
     const { rows } = await pool.query('SELECT name, username, role, scope FROM users WHERE id = $1 AND active', [Number(userId)]);
     const u = rows[0];
-    if (!u || u.role === 'admin') throw new HttpError(400, 'invalid_argument', 'اختار مستخدم مش مدير عام.');
+    if (!u || isOwner(u)) throw new HttpError(400, 'invalid_argument', 'اختار مستخدم مش مدير عام للشركتين.');
     preview = { role: u.role, scope: u.scope || {}, name: u.name || u.username };
   } else {
-    if (!ROLES.includes(role) || role === 'admin') throw new HttpError(400, 'invalid_argument', 'اختار دور.');
-    preview = { role, scope: {}, name: ROLE_NAMES[role] };
+    if (!ROLES.includes(role)) throw new HttpError(400, 'invalid_argument', 'اختار دور.');
+    preview = { role, scope: role === 'admin' ? adminScope({ orgs }) : {}, name: '' };
+    if (isOwner(preview)) throw new HttpError(400, 'invalid_argument', 'اختار دور.');
+    preview.name = roleName(preview);
   }
   await pool.query('UPDATE sessions SET preview = $1 WHERE token = $2', [preview, req.user.token]);
   res.json({ ok: true });
@@ -534,9 +559,18 @@ app.post('/api/preview/stop', needUser, wrap(async (req, res) => {
 }));
 
 // ---------- admin: users, export, import ----------
-// Keeps only what applies to the role: warehouses for a storekeeper, companies for a viewer.
+// One company or both, for a general manager. Both is written as nothing, as it was before companies could be chosen.
+function adminScope(s) {
+  if (s.orgs === undefined) return {};
+  const orgs = Array.isArray(s.orgs) ? ORGS.filter((o) => s.orgs.includes(o)) : [];
+  if (!orgs.length) throw new HttpError(400, 'invalid_argument', 'اختار شركة واحدة على الأقل.');
+  return orgs.length === ORGS.length ? {} : { orgs };
+}
+// Keeps only what applies to the role: companies for a general manager, warehouses for a storekeeper.
 async function cleanScope(role, scope) {
   const s = scope && typeof scope === 'object' ? scope : {};
+  if (role === 'admin') return adminScope(s);
+  if (Array.isArray(s.orgs) && s.orgs.includes('gw')) throw new HttpError(400, 'invalid_argument', 'جولدن ويف للمدير العام بس دلوقتي. صلاحيات موظف جولدن ويف لسه متحددتش.');
   if (role === 'keeper') {
     const ids = Array.isArray(s.warehouses) ? s.warehouses.map(String) : [];
     const { rows } = await pool.query("SELECT id FROM docs WHERE collection = 'warehouses' AND COALESCE(data->>'org','orki') = 'orki' AND id = ANY($1)", [ids]);
@@ -544,6 +578,18 @@ async function cleanScope(role, scope) {
     return { warehouses: rows.map((r) => r.id) };
   }
   return {};
+}
+// Changes what a user may do (now = null stops the account) and signs him out. One at a time, and the one who
+// asks is checked again inside: two general managers who take each other's rights at the same moment
+// can't leave the app without anybody who has both companies.
+async function changeRights(req, id, now) {
+  await inTx(async ({ client }) => {
+    const { rows } = await client.query('SELECT role, scope FROM users WHERE id = $1 AND active', [req.user.id]);
+    if (!rows[0] || !isOwner(rows[0])) throw new HttpError(403, 'forbidden', 'صلاحيات حسابك اتغيّرت. حدّث الصفحة.');
+    if (now) await client.query('UPDATE users SET role = $1, scope = $2 WHERE id = $3', [now.role, now.scope, id]);
+    else await client.query('UPDATE users SET active = false WHERE id = $1', [id]);
+    await client.query('DELETE FROM sessions WHERE user_id = $1', [id]);
+  });
 }
 app.get('/api/users', needAdmin, wrap(async (req, res) => {
   const { rows } = await pool.query('SELECT id, username, name, role, scope, active, created_at FROM users ORDER BY id');
@@ -565,15 +611,15 @@ app.post('/api/users', needAdmin, express.json({ limit: '10kb' }), wrap(async (r
     if (e.code === '23505') throw new HttpError(409, 'exists', 'اسم المستخدم ده موجود.');
     throw e;
   }
-  await logRow(pool, req.user.username, { c: 'users', id: username, op: 'user', label: 'مستخدم جديد: ' + (name || username) + ' (' + ROLE_NAMES[role] + ')' });
+  await logRow(pool, req.user.username, { c: 'users', id: username, op: 'user', label: 'مستخدم جديد: ' + (name || username) + ' (' + roleName({ role, scope }) + ')' });
   res.json({ ok: true });
 }));
 app.post('/api/users/:id', needAdmin, express.json({ limit: '10kb' }), wrap(async (req, res) => {
   const id = Number(req.params.id);
   const { name, role, active, password, scope } = req.body || {};
-  if (id === req.user.id && (active === false || (role && role !== 'admin'))) throw new HttpError(400, 'invalid_argument', 'مينفعش توقف حسابك أو تشيل منه صلاحية المدير.');
+  if (id === req.user.id && (active === false || (role && role !== 'admin') || scope?.orgs !== undefined)) throw new HttpError(400, 'invalid_argument', 'مينفعش توقف حسابك، ولا تشيل منه صلاحية المدير أو شركة من الشركتين.');
   if (role !== undefined && !ROLES.includes(role)) throw new HttpError(400, 'invalid_argument', 'دور غير صالح.');
-  const old = (await pool.query('SELECT username, name, role, active FROM users WHERE id = $1', [id])).rows[0];
+  const old = (await pool.query('SELECT username, name, role, scope, active FROM users WHERE id = $1', [id])).rows[0];
   if (!old) throw new HttpError(404, 'not_found', 'المستخدم مش موجود.');
   const did = [];
   if (password !== undefined) {
@@ -586,16 +632,19 @@ app.post('/api/users/:id', needAdmin, express.json({ limit: '10kb' }), wrap(asyn
   if (name !== undefined) { await pool.query('UPDATE users SET name = $1 WHERE id = $2', [String(name).slice(0, 80), id]); if (String(name) !== old.name) did.push('الاسم بقى ' + String(name).slice(0, 80)); }
   if (role !== undefined || scope !== undefined) {
     const r = role ?? old.role;
-    await pool.query('UPDATE users SET role = $1, scope = $2 WHERE id = $3', [r, await cleanScope(r, scope), id]);
-    await pool.query('DELETE FROM sessions WHERE user_id = $1', [id]);
-    did.push(r !== old.role ? 'الدور كان ' + (ROLE_NAMES[old.role] || old.role) + ' وبقى ' + ROLE_NAMES[r] : 'اتغيّرت مخازنه');
+    // a page opened before companies could be chosen doesn't send them: that must not open the other company to him
+    const s = r === 'admin' && old.role === 'admin' && scope?.orgs === undefined ? { orgs: old.scope?.orgs } : scope;
+    const now = { role: r, scope: await cleanScope(r, s) };
+    await changeRights(req, id, now);
+    did.push(roleName(now) !== roleName(old) ? 'الدور كان ' + (roleName(old) || old.role) + ' وبقى ' + roleName(now) : r === 'admin' ? '' : 'اتغيّرت مخازنه');
   }
   if (active !== undefined) {
-    await pool.query('UPDATE users SET active = $1 WHERE id = $2', [!!active, id]);
-    if (!active) await pool.query('DELETE FROM sessions WHERE user_id = $1', [id]);
+    if (active) await pool.query('UPDATE users SET active = true WHERE id = $1', [id]);
+    else await changeRights(req, id, null);
     if (!!active !== old.active) did.push(active ? 'الحساب اتفتح' : 'الحساب اتوقف');
   }
-  if (did.length) await logRow(pool, req.user.username, { c: 'users', id: old.username, op: 'user', label: 'المستخدم ' + (old.name || old.username) + ': ' + did.join('، ') });
+  const said = did.filter(Boolean);
+  if (said.length) await logRow(pool, req.user.username, { c: 'users', id: old.username, op: 'user', label: 'المستخدم ' + (old.name || old.username) + ': ' + said.join('، ') });
   res.json({ ok: true });
 }));
 // ---------- backups ----------

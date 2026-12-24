@@ -1,4 +1,5 @@
 // Create a user, or reset an existing user's password and role, from the server console.
+// admin = general manager of both companies; limiting one to a single company is done from the users page.
 // node --env-file=<settings file> scripts/create-user.js <username> <name> <admin|wh_manager|accountant> <password>
 import { pool, migrate } from '../lib/db.js';
 import { hashPassword, passwordProblem } from '../lib/auth.js';
@@ -14,7 +15,7 @@ if (problem) { console.error('Choose another password: at least 8 characters, no
 await migrate();
 await pool.query(
   `INSERT INTO users (username, name, role, pass_hash) VALUES ($1,$2,$3,$4)
-   ON CONFLICT (username) DO UPDATE SET name = EXCLUDED.name, role = EXCLUDED.role, pass_hash = EXCLUDED.pass_hash, active = true`,
+   ON CONFLICT (username) DO UPDATE SET name = EXCLUDED.name, role = EXCLUDED.role, scope = '{}', pass_hash = EXCLUDED.pass_hash, active = true`,
   [u, name || u, role, await hashPassword(password)]);
 await pool.query('DELETE FROM sessions WHERE user_id = (SELECT id FROM users WHERE username = $1)', [u]);
 console.log(`User "${u}" is ready (${role}).`);

@@ -304,7 +304,7 @@ body.athome .cp{display:none}
 <body>
 <header class="nb"><div class="nbin">
   <a class="brand" href="#home" aria-label="الرئيسية"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 8l-9-5-9 5v8l9 5 9-5z"/><path d="M3 8l9 5 9-5M12 13v8"/></svg><span id="title">إدارة المخازن</span></a>
-  <nav id="nav"><a href="#home">الرئيسية</a><a href="#stock">الأصناف</a><a href="#sales" data-gw><span class="nl">فواتير </span>البيع</a><a href="#buy" data-gw><span class="nl">فواتير </span>الشراء</a><a href="#parties" data-gw>العملاء والموردين</a><a href="#cheques" data-gw>الشيكات</a><a href="#move" data-gw>حركة يدوية</a><a href="#count">الجرد</a><a href="#reports">التقارير</a><a href="#costs">التكاليف</a><a href="#setup">المخازن</a></nav>
+  <nav id="nav"><a href="#home">الرئيسية</a><a href="#stock">الأصناف</a><a href="#sales" data-gw><span class="nl">فواتير </span>البيع</a><a href="#buy" data-gw><span class="nl">فواتير </span>الشراء</a><a href="#parties" data-gw>العملاء والموردين</a><a href="#cheques" data-gw>الشيكات</a><a href="#move" data-gw>حركة يدوية</a><a href="#count">الجرد</a><a href="#reports">التقارير</a><a href="#finance" data-fin hidden>التحليل المالي</a><a href="#costs">التكاليف</a><a href="#setup">المخازن</a></nav>
   <span class="sp"></span><div class="st" id="st"><i></i><span>جارٍ الاتصال…</span></div>
   <button class="rf" id="refresh" type="button" aria-label="تحديث الموقع" title="تحديث"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4v7h-7"/></svg></button>
   <div class="orgs" role="group" aria-label="الجهة"><button data-org="orki">أوركيم</button><button data-org="gw">جولدن ويف</button></div>
@@ -421,6 +421,7 @@ body.athome .cp{display:none}
   <div id="rOut" class="scroll"></div>
 </section>
 
+<section id="v-finance" hidden><div class="empty" id="finB" role="status">بيحمّل…</div></section>
 <section id="v-costs" hidden>
   <p class="hint">اكتب تكلفة الوحدة لكل صنف واضغط Enter علشان تنزل للي بعده. التغييرات بتتعلّم بالأصفر، ومحدش منها بيتحفظ غير لما تدوس «حفظ الكل».</p>
   <div class="bar">
@@ -575,7 +576,9 @@ const ORGS={orki:'مصنع أوركيم – السادات',gw:'جولدن وي�
 const KIND={open:'رصيد أول المدة',in:'وارد',out:'صادر',tr:'تحويل',adj:'تسوية جرد',sale:'بيع'};
 let inbox=[],scanInbox=null,ibSeen=null;
 let db=null,dl=null,ops=null,gw=null,SUM=null,whs=[],items=[],moves=[],counts=[],curCount=null,cardRows=[],cardItem=null,allWhs=[],allItems=[],invoices=[];
-let org='orki';try{org=localStorage.getItem('org')==='gw'?'gw':'orki'}catch{}
+/* the companies this user works in, and whether «التحليل المالي» is his. The server refuses the rest in any case */
+const MINE=window.__ME?.orgs?.length?window.__ME.orgs:['orki','gw'],FIN=!!window.__ME?.finance;
+let org='orki';try{org=localStorage.getItem('org')==='gw'?'gw':'orki'}catch{}if(!MINE.includes(org))org=MINE[0];
 const orgOf=x=>x.org||'orki';
 /* a hidden warehouse still counts in the reports; one deleted by an older version is placed by its item */
 const inOrg=m=>{const w=allWhs.find(w=>w.id===m.wh);return w?orgOf(w)===org:allItems.some(i=>i.id===m.itemId&&orgOf(i)===org)};
@@ -661,10 +664,10 @@ const whOpts=(all)=>(all?'<option value="">كل المخازن</option>':'')+whs
 function keepSel(sel,html){const v=sel.value;sel.innerHTML=html;if([...sel.options].some(o=>o.value===v))sel.value=v}
 
 /* ---------- routing ---------- */
-const VIEWS=['home','stock','costs','move','sales','buy','parties','cheques','count','reports','setup'],GWV=['move','sales','buy','parties','cheques'];
-function route(){const h0=location.hash.slice(1)==='items'?'stock':location.hash.slice(1);let v=VIEWS.includes(h0)?h0:'home';if((GWV.includes(v)&&org!=='gw')||(v==='costs'&&noCost()))v='home';$('#vt').textContent=VT[v];document.body.classList.toggle('athome',v==='home');if(v!=='home'&&$('#hQ').value){$('#hQ').value='';renderHS()}renderTabs(v);if(location.hash==='#more')history.replaceState(history.state,'','#home');
+const VIEWS=['home','stock','costs','move','sales','buy','parties','cheques','count','reports','finance','setup'],GWV=['move','sales','buy','parties','cheques'];
+function route(){const h0=location.hash.slice(1)==='items'?'stock':location.hash.slice(1);let v=VIEWS.includes(h0)?h0:'home';if((GWV.includes(v)&&org!=='gw')||(v==='costs'&&noCost())||(v==='finance'&&!(FIN&&org==='orki')))v='home';$('#vt').textContent=VT[v];document.body.classList.toggle('athome',v==='home');if(v!=='home'&&$('#hQ').value){$('#hQ').value='';renderHS()}renderTabs(v);if(location.hash==='#more')history.replaceState(history.state,'','#home');
   VIEWS.forEach(x=>$('#v-'+x).hidden=x!==v);document.querySelectorAll('#nav a').forEach(a=>a.classList.toggle('on',a.getAttribute('href')==='#'+v));
-  if(v==='reports')renderReport();if(v==='stock')renderStock();if(v==='costs')renderCosts()}
+  if(v==='reports')renderReport();if(v==='stock')renderStock();if(v==='costs')renderCosts();if(v==='finance')renderFin()}
 addEventListener('hashchange',route);
 
 /* ---------- render all ---------- */
@@ -1287,11 +1290,15 @@ async function heldSheet(id){const w=whs.find(x=>x.id===id);if(!w)return;if(!dl)
   try{await dl.save({filename:'amana-'+today()+'.html',data:html})}catch(err){if(err&&err.code!=='declined')toast('تعذّر التنزيل')}}
 $('#whForm').addEventListener('submit',once(async e=>{const f=e.target;if(await sent('wh:new',toast,()=>f.reset()))return;const n=f.elements.name.value.trim();if(!n)return;if(whs.some(w=>xNorm(w.name)===xNorm(n))){toast('فيه مخزن بنفس الاسم');return}try{if(await whBack(n)){f.reset();return}await act('wh:new','wh.add',{name:n,org});f.reset();toast('تمت إضافة المخزن')}catch(err){toast(errTxt(err))}}));
 
+/* ---------- «التحليل المالي» (Orkim): the reports are uploaded and shown here from the next step on ---------- */
+async function renderFin(){const B=$('#finB');let r=null,m='';try{r=await fetch('/api/finance/state');m=r.ok?'':(await r.json()).message}catch{r=null}
+  B.innerHTML=r?.ok?'<b>لسه مفيش تقارير مرفوعة</b><br>هنا هتلاقي مبيعات أوركيم، والتحصيل، والمديونية، والأرباح. رفع التقارير جاي في الخطوة اللي بعد دي.':esc(m||'مفيش اتصال بالسيرفر. اتأكد من النت وجرّب تاني.')}
+
 /* ---------- org ---------- */
 function applyOrg(){whs=allWhs.filter(w=>orgOf(w)===org&&!w.archived);items=allItems.filter(i=>orgOf(i)===org&&!i.archived);
   dupL={};nameN={};for(const i of items){(dupL[label0(i)]=dupL[label0(i)]||[]).push(i.id);nameN[i.name]=(nameN[i.name]||0)+1}
   typeOpts();document.documentElement.dataset.org=org;$('#title').textContent=org==='gw'?'جولدن ويف':'مصنع أوركيم';
-  document.querySelectorAll('[data-org]').forEach(b=>b.classList.toggle('on',b.dataset.org===org));document.querySelectorAll('#nav [data-gw]').forEach(a=>a.hidden=org!=='gw');
+  document.querySelectorAll('[data-org]').forEach(b=>b.classList.toggle('on',b.dataset.org===org));document.querySelectorAll('#nav [data-gw]').forEach(a=>a.hidden=org!=='gw');$('#nav [data-fin]').hidden=!(FIN&&org==='orki');
   if(curCount&&!inOrg(curCount)){lsPut(true);clearTimeout(ceT);curCount=null;$('#countEd').hidden=true;lsPush()}route();renderAll()}
 document.querySelectorAll('.orgs [data-org]').forEach(b=>b.addEventListener('click',()=>{org=b.dataset.org;try{localStorage.setItem('org',org)}catch{}applyOrg()}));
 
@@ -1546,9 +1553,10 @@ const IC={home:'<path d="M3 11l9-7 9 7"/><path d="M5 10v10h14V10"/><path d="M10 
  inpay:'<path d="M12 3v12M7 10l5 5 5-5"/><path d="M4 19h16"/>',
  outpay:'<path d="M12 15V3M7 8l5-5 5 5"/><path d="M4 19h16"/>',
  plus:'<path d="M12 5v14M5 12h14"/>',up:'<path d="M12 16V4M7 9l5-5 5 5"/><path d="M4 20h16"/>',search:'<circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4.2-4.2"/>',
+ fin:'<path d="M4 4v16h16"/><path d="M7 15l4-5 3 3 5-7"/>',
  tag:'<path d="M3 12V4h8l10 10-8 8z"/><circle cx="7.5" cy="8.5" r="1.3"/>',
  camera:'<path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/>'};
-const VT={home:'الرئيسية',stock:'الأصناف',costs:'إدخال التكاليف',move:'حركة يدوية',sales:'فواتير البيع',buy:'فواتير الشراء',parties:'العملاء والموردين',cheques:'الشيكات',count:'الجرد',reports:'التقارير',setup:'المخازن'};
+const VT={home:'الرئيسية',stock:'الأصناف',costs:'إدخال التكاليف',move:'حركة يدوية',sales:'فواتير البيع',buy:'فواتير الشراء',parties:'العملاء والموردين',cheques:'الشيكات',count:'الجرد',reports:'التقارير',finance:'التحليل المالي',setup:'المخازن'};
 const TABS={gw:[['home','الرئيسية','home'],['sales','البيع','sale'],['stock','الأصناف','box'],['parties','العملاء','users'],['more','المزيد','more']],
   orki:[['home','الرئيسية','home'],['stock','الأصناف','box'],['count','الجرد','count'],['reports','التقارير','chart'],['more','المزيد','more']]};
 const QA={gw:[['sale','فاتورة بيع','sale','c1'],['buy','فاتورة شراء','buy','c2'],['collect','تحصيل من عميل','inpay','c6'],['pay','سداد لمورد','outpay','c5']],
@@ -1563,7 +1571,7 @@ document.addEventListener('click',e=>{const a=e.target.closest('a[href="#home"],
   else if(location.hash==='#stock'&&$('#sQ').value){$('#sQ').value='';$('#sQ').blur();renderStock()}
   scrollTo(0,0)});
 function openMore(){const vis=[...document.querySelectorAll('#nav a')].filter(a=>!a.hidden);
-  const icn={costs:'tag',stock:'box',sales:'sale',buy:'buy',parties:'users',cheques:'cheque',move:'move',count:'count',reports:'chart',setup:'wh',home:'home'},col={stock:'c6',costs:'c3',sales:'c1',buy:'c2',parties:'c4',cheques:'c7',move:'c3',count:'c5',reports:'c8',setup:'c8',home:'c1'};
+  const icn={costs:'tag',stock:'box',sales:'sale',buy:'buy',parties:'users',cheques:'cheque',move:'move',count:'count',reports:'chart',finance:'fin',setup:'wh',home:'home'},col={stock:'c6',costs:'c3',sales:'c1',buy:'c2',parties:'c4',cheques:'c7',move:'c3',count:'c5',reports:'c8',finance:'c2',setup:'c8',home:'c1'};
   $('#moreGrid').innerHTML=[...vis.map(a=>[a.getAttribute('href').slice(1),a.textContent])].map(([k,l])=>`<a class="app" href="#${k}" data-close-more>${`<i class="${col[k]||'c8'}">${SV(IC[icn[k]||'more'])}</i>`}${esc(l)}</a>`).join('');
   $('#moreDlg').showModal()}
 $('#moreDlg').addEventListener('click',e=>{if(e.target.closest('[data-close-more]')||e.target===$('#moreDlg'))$('#moreDlg').close()});
@@ -1609,7 +1617,7 @@ function renderHome(){renderHero();renderMix();
   $('#recent').innerHTML=R.join('')||'<div class="li"><span class="mut">لسه مفيش.</span></div>'}
 /* days since the general manager last downloaded a backup (undefined = not his job, or not known) */
 let bkDays;
-async function loadBk(){if(!/\brole-admin\b/.test(document.documentElement.className))return;try{const r=await fetch('/api/backups');if(!r.ok)return;const j=await r.json();bkDays=j.lastDownload?Math.floor((Date.now()-new Date(j.lastDownload))/864e5):null;if(db)renderHome()}catch{}}
+async function loadBk(){if(!window.__ME?.owner||window.__ME.previewing)return;try{const r=await fetch('/api/backups');if(!r.ok)return;const j=await r.json();bkDays=j.lastDownload?Math.floor((Date.now()-new Date(j.lastDownload))/864e5):null;if(db)renderHome()}catch{}}
 setTimeout(loadBk,2500);
 /* weekly stocktake status per warehouse (Orkim) */
 const dayGap=d=>Math.round((new Date(today()+'T00:00:00')-new Date(String(d)+'T00:00:00'))/864e5);
@@ -2233,7 +2241,7 @@ window.__mv=[];applyOrg();
   db.collection('items').onSnapshot(s=>{allItems=s.docs.map(d=>{const x={...d.data(),id:d.id};if(x.name)x.name=enD(x.name);if(x.size)x.size=enD(x.size);if(x.code)x.code=enD(x.code);return x});if(!s.metadata.fromCache){clearTimeout(timer);dataIn=true;netSay()}applyOrg();ceResume()},fail);
   /* the latest movements of each company on its own: a stocktake in the factory doesn't push out Golden Wave's */
   const boss=/\brole-admin\b/.test(document.documentElement.className),mvs={};
-  for(const o of boss?['orki','gw']:['orki'])db.collection('moves').org(o).orderBy('at','desc').limit(120).onSnapshot(s=>{mvs[o]=s.docs.map(d=>({...d.data(),id:d.id}));window.__mv=[].concat(...Object.values(mvs)).sort((a,b)=>num(b.at)-num(a.at));renderLog();renderHome();ceCheck()},()=>{});
+  for(const o of boss?MINE:['orki'])db.collection('moves').org(o).orderBy('at','desc').limit(120).onSnapshot(s=>{mvs[o]=s.docs.map(d=>({...d.data(),id:d.id}));window.__mv=[].concat(...Object.values(mvs)).sort((a,b)=>num(b.at)-num(a.at));renderLog();renderHome();ceCheck()},()=>{});
   /* the latest 300 invoices are kept here for the lists; balances, statements, older ones and reports are read from all of them */
   if(boss&&gw)gw.watch('sum',()=>({month:monthKey()}),['invoices','purchases','payments','parties'],x=>{SUM=x;renderAll();for(const t of ['sale','buy'])if(wide(t))loadDocs(t);if(chqs)loadChqs();if($('#stDlg').open&&stNow)drawSt();if($('#docDlg').open&&docNow)drawDoc()});
   const sub=(c,f)=>(c==='payments'?db.collection(c).where('chqStatus','==','pending'):c==='parties'?db.collection(c):db.collection(c).orderBy('at','desc').limit(300)).onSnapshot(s=>{f(s.docs.map(d=>({...d.data(),id:d.id})));renderAll()},()=>{});

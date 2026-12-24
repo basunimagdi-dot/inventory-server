@@ -7,7 +7,7 @@
   // Account roles: each user sees only the companies he works in.
   document.documentElement.classList.add('role-' + ME.role);
   if (ME.role !== 'admin') document.documentElement.classList.add('nocost');
-  const ORGS = Array.isArray(ME.orgs) && ME.orgs.length ? ME.orgs : ['orki', 'gw'];
+  const ORGS = Array.isArray(ME.orgs) ? (ME.orgs.length ? ME.orgs : ['orki']) : ['orki', 'gw'];
   try { if (!ORGS.includes(localStorage.getItem('org') || 'orki')) localStorage.setItem('org', ORGS[0]); } catch (e) {}
 
   const OUT = 'اتسجل خروجك من البرنامج. اللي كتبته لسه قدامك: افتح البرنامج في صفحة تانية وسجّل دخول، وارجع احفظ من هنا.';
@@ -198,7 +198,7 @@
   };
 
   // Without the pictures service the page doesn't offer to add or change a picture: the viewer would be refused.
-  const services = { db, ops, gw, downloads, assets: ME.role === 'viewer' ? null : assets, sample };
+  const services = { db, ops, gw: ORGS.includes('gw') ? gw : null, downloads, assets: ME.role === 'viewer' ? null : assets, sample };
   window.claude = { use: async (name) => services[name] || null };
 
   // ---------- preview: the general manager sees the app as someone else ----------
@@ -207,14 +207,17 @@
     try { const o = sessionStorage.getItem('orgBeforePreview'); if (o) localStorage.setItem('org', o); sessionStorage.removeItem('orgBeforePreview'); } catch (e) {}
     location.reload();
   }
+  // a general manager of one company: 'orki' or 'gw' (nothing for the one who has both)
+  const one = (u) => (u.role === 'admin' && u.scope && Array.isArray(u.scope.orgs) && u.scope.orgs.length === 1 ? u.scope.orgs[0] : '');
   async function openPreviewPicker() {
     let users = [];
-    try { const r = await fetch('/api/users', { credentials: 'same-origin' }); if (r.ok) users = (await r.json()).users.filter((u) => u.active && u.role !== 'admin'); } catch (e) {}
+    try { const r = await fetch('/api/users', { credentials: 'same-origin' }); if (r.ok) users = (await r.json()).users.filter((u) => u.active && (u.role !== 'admin' || one(u))); } catch (e) {}
     const names = { wh_manager: 'مدير مخازن', keeper: 'أمين مخزن', viewer: 'متابع' };
+    const roles = [...Object.entries(names).map(([k, v]) => [k, '', v, k === 'keeper' ? 'كل مخازن أوركيم' : 'أوركيم']), ['admin', 'orki', 'مدير عام', 'أوركيم بس'], ['admin', 'gw', 'مدير عام', 'جولدن ويف بس']];
     const dlg = document.createElement('dialog'); dlg.className = 'pvdlg';
     dlg.innerHTML = '<h3>شوف البرنامج زي...</h3><p>هيتفتح البرنامج عندك بالظبط زي ما الشخص ده شايفه. ومفيش أي حاجة بتتحفظ وانت في المعاينة.</p>' +
-      (users.length ? '<b>مستخدم معيّن</b><div class="pvl">' + users.map((u) => '<button type="button" data-u="' + u.id + '"><span></span><small>' + (names[u.role] || u.role) + '</small></button>').join('') + '</div>' : '') +
-      '<b>دور عام</b><div class="pvl">' + Object.entries(names).map(([k, v]) => '<button type="button" data-r="' + k + '"><span>' + v + '</span><small>' + (k === 'keeper' ? 'كل مخازن أوركيم' : 'أوركيم') + '</small></button>').join('') + '</div>' +
+      (users.length ? '<b>مستخدم معيّن</b><div class="pvl">' + users.map((u) => '<button type="button" data-u="' + u.id + '"><span></span><small>' + (names[u.role] || (one(u) === 'gw' ? 'مدير عام · جولدن ويف بس' : 'مدير عام · أوركيم بس')) + '</small></button>').join('') + '</div>' : '') +
+      '<b>دور عام</b><div class="pvl">' + roles.map(([k, o, v, t]) => '<button type="button" data-r="' + k + '" data-o="' + o + '"><span>' + v + '</span><small>' + t + '</small></button>').join('') + '</div>' +
       '<p class="pverr"></p><div class="pvx"><button type="button" data-x>إلغاء</button></div>';
     dlg.querySelectorAll('[data-u] span').forEach((sp, i) => { sp.textContent = users[i].name || users[i].username; });
     document.body.appendChild(dlg); dlg.showModal();
@@ -224,7 +227,7 @@
       if (b.hasAttribute('data-x')) return dlg.close();
       try {
         try { sessionStorage.setItem('orgBeforePreview', localStorage.getItem('org') || 'orki'); } catch (er) {}
-        await post('/api/preview', b.dataset.u ? { userId: b.dataset.u } : { role: b.dataset.r });
+        await post('/api/preview', b.dataset.u ? { userId: b.dataset.u } : { role: b.dataset.r, ...(b.dataset.o ? { orgs: [b.dataset.o] } : {}) });
         location.reload();
       } catch (er) { dlg.querySelector('.pverr').textContent = er.message; }
     });
@@ -232,9 +235,9 @@
   function previewBanner() {
     if (!ME.previewing || document.getElementById('pvbar')) return;
     const bar = document.createElement('div'); bar.id = 'pvbar'; bar.setAttribute('role', 'status');
-    bar.innerHTML = '<span>وضع المعاينة: انت شايف البرنامج زي <b></b> (<i></i>). مفيش أي حاجة بتتحفظ.</span><button type="button">رجوع لحسابي</button>';
+    bar.innerHTML = '<span>وضع المعاينة: انت شايف البرنامج زي <b></b><i></i>. مفيش أي حاجة بتتحفظ.</span><button type="button">رجوع لحسابي</button>';
     bar.querySelector('b').textContent = ME.previewing.name || '';
-    bar.querySelector('i').textContent = ME.roleName || '';
+    bar.querySelector('i').textContent = ME.roleName && ME.roleName !== ME.previewing.name ? ' (' + ME.roleName + ')' : '';
     bar.querySelector('button').addEventListener('click', stopPreview);
     document.body.prepend(bar);
     const fit = () => document.documentElement.style.setProperty('--pvH', bar.offsetHeight + 'px');
@@ -287,8 +290,8 @@
     const d = document.createElement('details');
     d.id = 'acct'; d.className = 'acct';
     d.innerHTML = '<summary aria-label="الحساب"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21c1.5-4 4.5-6 8-6s6.5 2 8 6"/></svg></summary>' +
-      '<div class="acctm"><b></b><small></small>' + (ME.realRole === 'admin' ? '<a href="/admin">المستخدمين والنسخ الاحتياطي</a>' : '') +
-      (ME.realRole === 'admin' && !ME.previewing ? '<button type="button" id="acctPreview">شوف البرنامج زي...</button>' : '') +
+      '<div class="acctm"><b></b><small></small>' + (ME.owner ? '<a href="/admin">المستخدمين والنسخ الاحتياطي</a>' : '') +
+      (ME.owner && !ME.previewing ? '<button type="button" id="acctPreview">شوف البرنامج زي...</button>' : '') +
       (ME.previewing ? '<button type="button" id="acctPreviewStop">رجوع لحسابي</button>' : '') +
       '<button type="button" id="acctPw">تغيير كلمة السر</button><button type="button" id="acctOut">تسجيل خروج</button></div>';
     d.querySelector('b').textContent = ME.name || ME.username;
@@ -331,11 +334,11 @@
     .role-viewer [data-wscan],.role-viewer :is(#ceExtra,#ceTable) input{pointer-events:none}
     .role-viewer :is(#ceExtra,#ceTable) input{border-color:transparent!important;background:transparent!important}`;
   css.textContent += '.nocost #toCosts,.nocost [data-qa=costs],.nocost #nav a[href="#costs"],.nocost #moreGrid a[href="#costs"],.nocost label.fl:has(input[name=cost]),.nocost #costKg{display:none!important}';
-  css.textContent += ['orki', 'gw'].filter((o) => !ORGS.includes(o)).map((o) => '.orgs [data-org=' + o + ']{display:none!important}').join('');
+  if (ORGS.length < 2) css.textContent += '.orgs,#moreDlg .secT:has(+.orgs){display:none!important}'; // one company: nothing to switch between
   document.head.appendChild(css);
   // A preview button in the top bar, for the general manager.
   function previewButton() {
-    if (ME.realRole !== 'admin' || ME.previewing || document.getElementById('pvBtn')) return;
+    if (!ME.owner || ME.previewing || document.getElementById('pvBtn')) return;
     const ref = document.getElementById('refresh'); if (!ref) return;
     const b = document.createElement('button');
     b.type = 'button'; b.id = 'pvBtn'; b.className = 'rf pvbtn'; b.title = 'شوف البرنامج زي موظف'; b.setAttribute('aria-label', 'شوف البرنامج زي موظف');

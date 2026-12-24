@@ -39,7 +39,7 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid 
 dialog{border:0;border-radius:16px;padding:18px;width:min(420px,94vw);background:var(--card);color:var(--txt);box-shadow:0 16px 48px #0004}
 .scope{display:grid;gap:6px}.scope:empty{display:none}.scope b{font-size:13px}
 .chips{display:flex;flex-wrap:wrap;gap:8px}.chips label{display:flex;align-items:center;gap:6px;background:var(--soft);border-radius:999px;padding:6px 12px;font-size:14px;font-weight:500;cursor:pointer}
-.chips input{width:auto;min-height:auto;margin:0;accent-color:#714B67}
+.chips label:has(:disabled){cursor:default;opacity:.75}.chips input{width:auto;min-height:auto;margin:0;accent-color:#714B67}
 .u .scopetxt{color:var(--mut);font-size:12.5px;display:block}
 .lnk{display:block;direction:ltr;text-align:left;font-size:12.5px;color:var(--a);word-break:break-all;margin-top:4px;user-select:all}
 .u.off .lnk{color:var(--mut);text-decoration:line-through}
@@ -56,7 +56,7 @@ button:disabled{opacity:.55;cursor:default}
   <section id="pvSec" class="pv" hidden><span>وضع المعاينة: مفيش أي حاجة بتتحفظ من الصفحة دي لحد ما ترجع لحسابك.</span><button type="button" id="pvStop">رجوع لحسابي</button></section>
   <section id="usersSec" hidden>
     <h2>المستخدمين</h2>
-    <p class="hint"><b>مدير عام:</b> كل حاجة، وهو الوحيد اللي بيشوف الأسعار والتكاليف ويشتغل على جولدن ويف. <b>مدير مخازن:</b> كل مخازن أوركيم، ويعتمد الجرد ويعدّل الأرصدة. <b>أمين مخزن:</b> المخازن اللي تختارها له بس، يرفع الجرد ويراجعه. <b>متابع:</b> يشوف كميات مخازن أوركيم من غير أي تعديل. محدش غير المدير العام بيشوف أسعار أو تكاليف.</p>
+    <p class="hint"><b>مدير عام:</b> كل حاجة، وهو الوحيد اللي بيشوف الأسعار والتكاليف ويشتغل على جولدن ويف. وتقدر تخليه لشركة واحدة: يشوف كل حاجة فيها بأسعارها وتكاليفها، وميشوفش أي حاجة من التانية، ولا يفتح الصفحة دي. <b>مدير مخازن:</b> كل مخازن أوركيم، ويعتمد الجرد ويعدّل الأرصدة. <b>أمين مخزن:</b> المخازن اللي تختارها له بس، يرفع الجرد ويراجعه. <b>متابع:</b> يشوف كميات مخازن أوركيم من غير أي تعديل. محدش غير المدير العام بيشوف أسعار أو تكاليف.</p>
     <div id="users"></div>
     <h2 style="margin-top:18px">مستخدم جديد</h2>
     <form id="newU" class="row">
@@ -154,17 +154,23 @@ const ROLE_ORDER = ['keeper', 'wh_manager', 'viewer', 'admin'];
 const ORG_NAMES = { orki: 'مصنع أوركيم', gw: 'جولدن ويف' };
 let WH = [], USERS = [], permFor = null;
 const roleOptions = (sel) => ROLE_ORDER.map((k) => `<option value="${k}" ${k === sel ? 'selected' : ''}>${ROLES[k]}</option>`).join('');
+// The other roles work on Orkim alone until the owner decides what an employee of Golden Wave may do.
+const COMPANY = '<b>الشركة</b><div class="chips"><label><input type="checkbox" checked disabled>مصنع أوركيم</label></div><span class="scopetxt">جولدن ويف للمدير العام بس، لحد ما تحدد صلاحيات موظفها.</span>';
+const orgsOf = (scope) => (Array.isArray(scope?.orgs) ? scope.orgs : Object.keys(ORG_NAMES));
+const orgText = (u) => (u.role !== 'admin' ? ORG_NAMES.orki : orgsOf(u.scope).length > 1 ? 'الشركتين' : ORG_NAMES[orgsOf(u.scope)[0]] || '');
 function scopeHTML(role, scope, prefix) {
   scope = scope || {};
   if (role === 'keeper') {
     const ws = WH.filter((w) => w.org === 'orki'), on = new Set(scope.warehouses || []);
-    return '<b>المخازن المسؤول عنها</b><div class="chips">' + (ws.length ? ws.map((w) => `<label><input type="checkbox" name="${prefix}wh" value="${esc(w.id)}" ${on.has(w.id) ? 'checked' : ''}>${esc(w.name || w.id)}</label>`).join('') : '<span>مفيش مخازن لأوركيم لسه.</span>') + '</div>';
+    return COMPANY + '<b>المخازن المسؤول عنها</b><div class="chips">' + (ws.length ? ws.map((w) => `<label><input type="checkbox" name="${prefix}wh" value="${esc(w.id)}" ${on.has(w.id) ? 'checked' : ''}>${esc(w.name || w.id)}</label>`).join('') : '<span>مفيش مخازن لأوركيم لسه.</span>') + '</div>';
   }
-  return '';
+  if (role === 'admin') return '<b>الشركة</b><div class="chips">' + Object.entries(ORG_NAMES).map(([k, v]) => `<label><input type="checkbox" name="${prefix}org" value="${k}" ${orgsOf(scope).includes(k) ? 'checked' : ''}>${v}</label>`).join('') + '</div>';
+  return COMPANY;
 }
 const readScope = (box, prefix) => ({ warehouses: [...box.querySelectorAll(`input[name=${prefix}wh]:checked`)].map((i) => i.value), orgs: [...box.querySelectorAll(`input[name=${prefix}org]:checked`)].map((i) => i.value) });
 function scopeText(u) {
   if (u.role === 'keeper') { const ws = u.scope?.warehouses || []; return ws.length ? 'المخازن: ' + ws.map((id) => (WH.find((w) => w.id === id) || {}).name || id).join('، ') : 'كل مخازن أوركيم'; }
+  if (u.role === 'admin' && orgsOf(u.scope).length < 2) return 'كل حاجة في ' + orgText(u) + ' بس، بأسعارها وتكاليفها';
   return { admin: 'كل حاجة', wh_manager: 'كل مخازن أوركيم', viewer: 'يتابع كميات مخازن أوركيم' }[u.role] || '';
 }
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -192,7 +198,7 @@ async function loadUsers() {
   const { users, me: myId, roles, warehouses } = await api('/api/users');
   ROLES = roles || ROLES; WH = warehouses || []; USERS = users;
   $('#nuRole').innerHTML = roleOptions($('#nuRole').value || 'keeper'); $('#nuScope').innerHTML = scopeHTML($('#nuRole').value, {}, 'nu');
-  $('#users').innerHTML = users.map((u) => `<div class="u"><div><b>${esc(u.name || u.username)}</b><span class="tag">${ROLES[u.role]}</span>${u.active ? '' : '<span class="tag off">موقوف</span>'}
+  $('#users').innerHTML = users.map((u) => `<div class="u"><div><b>${esc(u.name || u.username)}</b><span class="tag">${ROLES[u.role]}</span><span class="tag">${orgText(u)}</span>${u.active ? '' : '<span class="tag off">موقوف</span>'}
     <small dir="ltr" style="text-align:right">${esc(u.username)}</small><span class="scopetxt">${esc(scopeText(u))}</span></div>
     <div class="acts">${u.id === myId ? '<small>حسابك</small>' : `
       <button type="button" data-perm="${u.id}">الصلاحيات</button>
@@ -202,7 +208,7 @@ async function loadUsers() {
 (async () => {
   me = await api('/api/me');
   $('#pvSec').hidden = !me.previewing;
-  if (me.realRole === 'admin') { $('#usersSec').hidden = false; $('#backupSec').hidden = false; $('#linksSec').hidden = false; $('#logSec').hidden = false; await loadUsers(); await loadLinks(); loadSnaps(); loadLog(); }
+  if (me.owner) { $('#usersSec').hidden = false; $('#backupSec').hidden = false; $('#linksSec').hidden = false; $('#logSec').hidden = false; await loadUsers(); await loadLinks(); loadSnaps(); loadLog(); }
 })().catch((e) => say($('#pwMsg'), e.message));
 
 $('#pvStop').addEventListener('click', once(async () => {
