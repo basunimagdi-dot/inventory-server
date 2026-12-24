@@ -1021,7 +1021,7 @@ function lsBack(more){const c=curCount;let n=0;for(const x of lsAll(c.id)){const
   lsPut();return n}
 /* sends what is left on this device for drafts that aren't open here */
 async function lsPush(){if(lsBusy||!ops||!lsOn()||netBad||!countsIn)return;lsBusy=true;try{for(const x of lsAll()){const{k,id,e,s}=x;if(curCount?.id===id)continue;if(lsLive(x)){lsWait();continue}let c=counts.find(x=>x.id===id),st=c?.status;
-    if(!c)try{st=(await ops.read('count.check',{id},true)).status}catch(x){if(x.status!==404&&x.status!==403)continue;st=''}
+    if(!c)try{st=(await ops.read('count.check',{id})).status}catch(x){if(x.status!==404&&x.status!==403)continue;st=''}
     const L=Object.entries(e.lines||{});if(st!=='draft'){await lostNote(L.concat(keepL(e.ans)),e,st);lsDrop(k);continue}if(!c)continue;
     const cv=i=>ceV(c.lines,i),L1=L.filter(([i,[,v]])=>cv(i)!==v),free=([i,[f]])=>cv(i)===f||isMine(id,i,cv(i),(e.t||{})[i]),send=L1.filter(free),keep=L1.filter(x=>!free(x)),rev=e.rev||{},ans=ansNew(e.ans,c,id).o,an=Object.keys(ans).length,ln=Object.fromEntries(send.map(([i,[,v]])=>[i,[cv(i),v]]));
     try{if(send.length||an||Object.keys(rev).length){mnPut(id,mnOf(ln,ans.keep),e.t,true);const r=await act('ls'+(++ceNo),'count.save',{id,lines:ln,ages:agesOf(ln,e.t),reviewed:rev,...ans});ceGot(id,r.v,ln,{reviewed:rev,...ans})}}catch{continue}
@@ -1955,7 +1955,7 @@ function codeBar(){const can=org==='orki'&&/\brole-(admin|wh_manager)\b/.test(do
 async function fillCodes(){$('#fillCodes').closest('details').open=false;const n=noCode().length;if(!n)return;
   if(!await ask('أكواد للأصناف','هيتعمل كود لـ'+nA(n,'صنف واحد','صنفين','أصناف','صنف')+' من غير كود، حسب المخزن: الخامات R-001، المنتج التام F-001، العبوات P-001، الكرتون C-001، الستيكر S-001، الشكاير والأكياس B-001. الأصناف اللي ليها كود مش هتتغيّر، والأصناف الجديدة بعد كده هتاخد الكود اللي بعدها لوحدها.'))return;
   const b=$('#codeGo');b.disabled=true;b.textContent='بيتعمل...';
-  try{const r=await fetch('/api/items/fill-codes',{method:'POST',headers:{'X-App':'1'}}),j=await r.json().catch(()=>({}));
+  try{const r=await fetch('/api/items/fill-codes',{method:'POST',headers:{'X-App':'1',...(window.__ME?.key?{'X-Account':window.__ME.key}:{})}}),j=await r.json().catch(()=>({}));
     if(!r.ok)throw new Error(j.message||'حصلت مشكلة، جرّب تاني.');
     toast(j.done?'اتعمل '+nA(j.done,'كود واحد','كودين','أكواد','كود')+': '+j.byWh.map(x=>x.name.replace(/^مخزن /,'')+' '+fmt(x.n)).join('، '):'كل الأصناف ليها أكواد.')}
   catch(e){toast(e.message||'حصلت مشكلة، جرّب تاني.')}finally{b.disabled=false;b.textContent='اعمل أكواد'}}

@@ -210,7 +210,7 @@ async function loadUsers() {
       <button type="button" class="${u.active ? 'd' : ''}" data-act="${u.id}" data-on="${u.active ? 0 : 1}">${u.active ? 'إيقاف' : 'تفعيل'}</button>`}</div></div>`).join('');
 }
 (async () => {
-  me = await api('/api/me');
+  me = await api('/api/me'); if (me.key) H['X-Account'] = me.key;
   $('#pvSec').hidden = !me.previewing;
   if (me.owner) { $('#usersSec').hidden = false; $('#backupSec').hidden = false; $('#linksSec').hidden = false; $('#logSec').hidden = false; await loadUsers(); await loadLinks(); loadSnaps(); loadLog(); }
 })().catch((e) => say($('#pwMsg'), e.message));

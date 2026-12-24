@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { pool, migrate } from './lib/db.js';
-import { COLLECTIONS, ROLES, ROLE_NAMES, PREVIEW_REFUSAL, HIDDEN_FIELDS, canRead, canReadCollection, writeRefusal, redact, protectHidden, ORGS, orgsOf, orgOf, isOwner, notYours, roleName, mayFinance, mayUpload, mayReadPhotos } from './lib/rules.js';
+import { COLLECTIONS, ROLES, ROLE_NAMES, PREVIEW_REFUSAL, HIDDEN_FIELDS, canRead, canReadCollection, writeRefusal, redact, protectHidden, ORGS, orgsOf, orgOf, keeperWarehouses, isOwner, notYours, roleName, mayFinance, mayUpload, mayReadPhotos } from './lib/rules.js';
 import {
   COOKIE, cookieOptions, createSession, endSession, userFromRequest, ensureFirstAdmin,
   hashPassword, checkPassword, checkLogin, passwordProblem, loginTry, loginOk, rememberDevice, passwordTry, passwordOk, cleanLogins,
@@ -17,6 +17,7 @@ import { stocktakeTemplate, templateColumns } from './lib/xlsx.js';
 import { fillCodes } from './lib/codes.js';
 import { LOCK, inTx, logRow, newId, primeClock } from './lib/tx.js';
 import { OpError, runOp, settleOp } from './lib/ops.js';
+import { FILE_ROW, mayOpen, mayUse } from './lib/files.js';
 import { GW } from './lib/gw.js';
 import {
   BackupError, PIECE, writeBackup, listSnapshots, snapshotPath, dataSize, freeSpace, openBackup, checkBackup, runImport,
@@ -45,14 +46,23 @@ class HttpError extends Error {
 const wrap = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
 
 // ---------- auth middleware ----------
+// The browser has one signed-in account for all its tabs. A page says in X-Account whose it is: when another tab has signed in
+// as someone else, or started or left the preview, nothing is read or saved from this one under the wrong account.
+const keyOf = (u) => crypto.createHash('sha256').update(JSON.stringify([u.username, u.role, orgsOf(u), [...(keeperWarehouses(u) || [])].sort(), u.previewing ? u.previewing.name : 0])).digest('base64url').slice(0, 16);
+function sameAccount(req) {
+  const k = req.get('X-Account');
+  if (k && k !== keyOf(req.user)) throw new HttpError(409, 'account_changed', 'الحساب اتغيّر من صفحة تانية على نفس المتصفح، فمحصلش حفظ. حدّث الصفحة.');
+}
 async function attachUser(req) { if (req.user === undefined) req.user = await userFromRequest(req); return req.user; }
 const needUser = wrap(async (req, res, next) => {
   if (!(await attachUser(req))) throw new HttpError(401, 'unauthenticated', 'سجّل دخول الأول.');
+  sameAccount(req);
   next();
 });
 // Users, upload links, backups and the log hold both companies: only for the general manager of both.
 const needAdmin = wrap(async (req, res, next) => {
   if (!(await attachUser(req))) throw new HttpError(401, 'unauthenticated', 'سجّل دخول الأول.');
+  sameAccount(req);
   if (!req.user.owner) throw new HttpError(403, 'forbidden', req.user.realRole === 'admin' ? 'الصفحة دي فيها بيانات الشركتين، فهي للمدير العام اللي ليه الشركتين بس.' : 'الصفحة دي للمدير بس.');
   // In preview nothing is saved from this page either; moving from one preview to another is the only thing left.
   if (req.method !== 'GET' && req.path !== '/api/preview') noPreview(req);
@@ -77,7 +87,7 @@ function sendPage(res, html) {
 }
 const page = (f) => fs.readFileSync(pub(f), 'utf8');
 // What the page knows about the user. It only hides what the server refuses anyway.
-const meOf = (user) => ({ username: user.username, name: user.name, role: user.role, roleName: roleName(user), realRole: user.realRole, owner: user.owner, previewing: user.previewing || null, orgs: orgsOf(user), finance: mayFinance(user), scope: user.scope || {} });
+const meOf = (user) => ({ key: keyOf(user), username: user.username, name: user.name, role: user.role, roleName: roleName(user), realRole: user.realRole, owner: user.owner, previewing: user.previewing || null, orgs: orgsOf(user), finance: mayFinance(user), scope: user.scope || {} });
 function pageFor(user) {
   const me = JSON.stringify(meOf(user)).replace(/</g, '\\u003c');
   const inject = `<link rel="manifest" href="/manifest.webmanifest">\n<link rel="icon" href="/icon-192.png">\n<link rel="apple-touch-icon" href="/icon-180.png">\n<meta name="apple-mobile-web-app-title" content="المخازن">\n<script>window.__ME=${me};</script>\n<script src="/shim.js"></script>\n`;
@@ -269,8 +279,8 @@ app.post('/api/db/write', needUser, express.json({ limit: '2mb' }), wrap(async (
   let orgs;
   await inTx(async (tx) => {
     const wo = await warehouseOrgs(tx.client), found = await tx.get(collection, id);
-    // a record of a company that isn't his gets the same answer as one that isn't there
-    const before = found && orgsOf(req.user).includes(orgOf(collection, found, wo)) ? structuredClone(found) : null;
+    // a record he may not read gets the same answer as one that isn't there, before anything in it is compared with what he sent
+    const before = found && canRead(req.user, collection, found, wo, id) ? structuredClone(found) : null;
     let after = null;
     if (op === 'update') {
       if (!before) throw new HttpError(404, 'not_found', 'البيان ده مش موجود.');
@@ -279,6 +289,7 @@ app.post('/api/db/write', needUser, express.json({ limit: '2mb' }), wrap(async (
     after = protectHidden(req.user, collection, before, after);
     const refusal = writeRefusal(req.user, collection, before, after, wo, id);
     if (refusal) throw new HttpError(403, 'permission_denied', refusal);
+    if (collection === 'items' && after.photo && after.photo !== before.photo && !(await mayUse(tx.client, req.user, String(after.photo)))) throw new HttpError(404, 'not_found', 'الصورة مش موجودة.');
     orgs = [before, after].filter(Boolean).map((d) => orgOf(collection, d, wo));
     tx.put(collection, id, after);
     const changes = tx.changes();
@@ -324,21 +335,12 @@ app.post('/api/assets', needUser, express.raw({ type: () => true, limit: '12mb' 
 }));
 // A picture or file opens only for who may see a record it belongs to, or for who has just uploaded it.
 // Anything else gets the same answer as a file that isn't there.
-const FILE_OF = `SELECT collection AS c, id, data - 'lines' - 'moveIds' AS d FROM docs WHERE collection = 'items' AND data->>'photo' = $1 AND data->>'photo' <> ''
-  UNION ALL SELECT collection, id, jsonb_build_object('wh', data->'wh', 'org', data->'org') FROM docs WHERE collection = 'counts' AND data->'photos' ? $1
-  UNION ALL SELECT collection, id, '{}' FROM docs WHERE collection = 'settings' AND data->>'logo' = $1 AND $1 <> ''
-  UNION ALL SELECT collection, id, jsonb_build_object('wh', data->'wh') FROM docs WHERE collection = 'inbox' AND data->'files' @> jsonb_build_array(jsonb_build_object('id', $1::text))`;
 let whOrgs = null; // kept until a warehouse changes: a page of items asks for hundreds of pictures at once
-async function mayOpen(user, id, a) {
-  if (isOwner(user) || (a.created_by === user.username && a.fresh)) return true;
-  const { rows } = await pool.query(FILE_OF, [id]);
-  const wo = rows.length ? await (whOrgs ||= warehouseOrgs().catch((e) => { whOrgs = null; throw e; })) : null;
-  return rows.some((r) => canRead(user, r.c, r.d, wo, r.id));
-}
+const cachedOrgs = () => (whOrgs ||= warehouseOrgs().catch((e) => { whOrgs = null; throw e; }));
 app.get('/_blob/:id', needUser, wrap(async (req, res) => {
   checkId(req.params.id);
-  const a = (await pool.query("SELECT mime, created_by, created_at > now() - interval '1 day' AS fresh FROM assets WHERE id = $1", [req.params.id])).rows[0];
-  if (!a || !(await mayOpen(req.user, req.params.id, a))) throw new HttpError(404, 'not_found', 'الصورة مش موجودة.');
+  const a = (await pool.query(FILE_ROW, [req.params.id])).rows[0];
+  if (!a || !(await mayOpen(pool, req.user, req.params.id, a, cachedOrgs))) throw new HttpError(404, 'not_found', 'الصورة مش موجودة.');
   const { rows } = await pool.query('SELECT bytes FROM assets WHERE id = $1', [req.params.id]);
   res.set({ 'Cache-Control': 'private, max-age=31536000, immutable', 'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'" }).type(a.mime).send(rows[0].bytes);
 }));

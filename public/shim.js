@@ -2,7 +2,8 @@
 // with calls to this server, so the same app page runs on its own site.
 (function () {
   const ME = window.__ME || { role: 'viewer' };
-  const H = { 'Content-Type': 'application/json', 'X-App': '1' };
+  const MINE = ME.key ? { 'X-Account': ME.key } : {}; // whose page this is: the server refuses it when the browser's account isn't this one any more
+  const H = { 'Content-Type': 'application/json', 'X-App': '1', ...MINE };
 
   // Account roles: each user sees only the companies he works in.
   document.documentElement.classList.add('role-' + ME.role);
@@ -12,7 +13,7 @@
 
   const OUT = 'اتسجل خروجك من البرنامج. اللي كتبته لسه قدامك: افتح البرنامج في صفحة تانية وسجّل دخول، وارجع احفظ من هنا.';
   let signedOut = false;
-  function apiError(status, body, quiet) {
+  function apiError(status, body) {
     // Signed out. Once: with an unsaved invoice the browser asks before leaving, and he may stay and sign in from another page.
     if (status === 401 && !signedOut) { signedOut = true; location.href = '/login'; setTimeout(() => showNote(OUT), 400); }
     const e = new Error((body && body.message) || 'request failed');
@@ -20,14 +21,13 @@
     e.code = status === 403 ? 'invalid_argument' : (body && body.code) || 'unavailable';
     e.status = status; e.body = body || {};
     if (status === 401) e.msg = OUT; else if (body && body.message) e.msg = body.message;
-    if (status === 403 && body && body.message && !quiet) setTimeout(() => showNote(body.message), 0);
+    if (e.code === 'account_changed') sameAccount();
     return e;
   }
-  // quiet: a refusal is left to the one who asked, nothing pops up
-  async function post(url, data, opts, quiet) {
+  async function post(url, data, opts) {
     const r = await fetch(url, Object.assign({ method: 'POST', headers: H, body: JSON.stringify(data), credentials: 'same-origin' }, opts || {}));
     const body = await r.json().catch(() => null);
-    if (!r.ok) throw apiError(r.status, body, quiet);
+    if (!r.ok) throw apiError(r.status, body);
     signedOut = false;
     return body;
   }
@@ -79,6 +79,7 @@
       busy = true;
       try { const s = await run(); if (alive) next(s); }
       catch (e) {
+        if (e && e.code === 'account_changed') return; // what was read stays on the screen
         if (alive && error) error(e);
         // asked again, unless the server refused it: a lost reply must not leave old numbers on the screen
         if (alive && !(e && e.status >= 400 && e.status < 500 && e.status !== 408 && e.status !== 429)) { clearTimeout(timer); timer = setTimeout(refresh, 5000); }
@@ -103,21 +104,20 @@
   // by itself when the first account is back.
   let other = false, typed = false;
   addEventListener('input', () => { typed = true; }, true);
-  const who = (m) => JSON.stringify([m.username, m.role, m.orgs, m.scope && m.scope.warehouses, m.previewing && m.previewing.name]);
   async function sameAccount() {
     let m = null;
     try { const r = await fetch('/api/me', { credentials: 'same-origin', cache: 'no-store' }); if (r.ok) m = await r.json(); } catch (e) {} // no connection, or signed out: the reads say so
     if (!m) return !other;
     let bar = document.getElementById('pvbar');
-    if (who(m) === who(ME)) { try { sessionStorage.removeItem('openedAs'); } catch (e) {} if (other) { other = false; if (bar) bar.remove(); previewBanner(); } return true; }
+    if (m.key === ME.key) { try { sessionStorage.removeItem('openedAs'); } catch (e) {} if (other) { other = false; if (bar) bar.remove(); previewBanner(); } return true; }
     if (other) return false;
     other = true;
     let again = false; // it opened again for this and is still the same account: don't go round in circles
-    try { again = sessionStorage.getItem('openedAs') === who(ME); sessionStorage.setItem('openedAs', who(ME)); } catch (e) {}
+    try { again = sessionStorage.getItem('openedAs') === ME.key; sessionStorage.setItem('openedAs', ME.key); } catch (e) {}
     if (!typed && !again) { location.reload(); return false; }
     if (!bar) bar = document.createElement('div');
     bar.id = 'pvbar'; bar.setAttribute('role', 'alert');
-    bar.innerHTML = '<span>الحساب اتغيّر من صفحة تانية على نفس المتصفح. ' + (typed ? 'اللي كتبته هنا لسه متحفظش.' : '') + '</span><button type="button">حدّث الصفحة</button>';
+    bar.innerHTML = '<span>الحساب اتغيّر من صفحة تانية على نفس المتصفح. ' + (typed ? 'لو كاتب هنا حاجة متحفظتش، انسخها الأول.' : '') + '</span><button type="button">حدّث الصفحة</button>';
     bar.querySelector('button').addEventListener('click', () => location.reload());
     if (!bar.parentNode) document.body.prepend(bar);
     fitBar(bar);
@@ -173,7 +173,7 @@
       try { const r = await sure('/api/op', { op, opId: p.id, data }); pending.delete(key); return r; }
       catch (e) { if (!e.unknown) pending.delete(key); throw e; }
     },
-    read: (op, data, quiet) => { const stop = new AbortController(), t = setTimeout(() => stop.abort(), 30000); return post('/api/op', { op, data }, { signal: stop.signal }, quiet).finally(() => clearTimeout(t)); },
+    read: (op, data) => { const stop = new AbortController(), t = setTimeout(() => stop.abort(), 30000); return post('/api/op', { op, data }, { signal: stop.signal }).finally(() => clearTimeout(t)); },
     // Was there a save from this form whose reply never came? Asks the server, and closes it if it never arrived.
     settle: async (key) => {
       const p = pending.get(key); if (!p) return null;
@@ -201,7 +201,7 @@
   // ---------- pictures ----------
   const assets = {
     upload: async (blob) => {
-      const r = await fetch('/api/assets', { method: 'POST', headers: { 'Content-Type': blob.type || 'image/jpeg', 'X-App': '1' }, body: blob, credentials: 'same-origin' });
+      const r = await fetch('/api/assets', { method: 'POST', headers: { 'Content-Type': blob.type || 'image/jpeg', 'X-App': '1', ...MINE }, body: blob, credentials: 'same-origin' });
       const body = await r.json().catch(() => null);
       if (!r.ok) throw apiError(r.status, body);
       return { id: body.id };
