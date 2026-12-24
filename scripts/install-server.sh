@@ -38,6 +38,9 @@ fi
 NODE="$NODE_DIR/bin/node"; echo "Node $("$NODE" -v)"
 
 say "3/8 App code from GitHub"
+# The automatic update waits until this is finished.
+mkdir -p /var/lib/inventory-update; exec 9>/var/lib/inventory-update/lock
+flock -w 900 9 || fail "An update is still running. Try again in a few minutes."
 if [ "$APP_USER" = inventory ]; then
   id inventory >/dev/null 2>&1 || useradd --system --home-dir "$BASE" --create-home --shell /usr/sbin/nologin inventory
   mkdir -p "$BASE" && chown inventory:inventory "$BASE" && chmod 750 "$BASE"
@@ -101,23 +104,7 @@ as_app bash -c "cd '$APP' && PATH='$NODE_DIR/bin':\$PATH npm ci --omit=dev --no-
 
 say "7/8 Service and automatic updates from GitHub"
 [ -f /etc/inventory.conf ] || printf 'APP_USER=%s\nAPP=%s\nENVF=%s\nNODE_DIR=%s\nBRANCH=%s\n' "$APP_USER" "$APP" "$ENVF" "$NODE_DIR" "$BRANCH" > /etc/inventory.conf
-cat > /usr/local/bin/inventory-update <<'UPD'
-#!/usr/bin/env bash
-# Pulls the newest version from GitHub and restarts the app when something changed.
-set -euo pipefail
-APP_USER=inventory; APP=/opt/inventory/app; NODE_DIR=/opt/node22; BRANCH=main
-[ -f /etc/inventory.conf ] && . /etc/inventory.conf
-g() { runuser -u "$APP_USER" -- git -C "$APP" "$@"; }
-g fetch -q origin "$BRANCH"
-OLD=$(g rev-parse HEAD); NEW=$(g rev-parse "origin/$BRANCH")
-[ "$OLD" = "$NEW" ] && exit 0
-LOCK=$(g diff --name-only "$OLD" "$NEW" -- package-lock.json)
-g reset -q --hard "$NEW"
-[ -n "$LOCK" ] && runuser -u "$APP_USER" -- bash -c "cd '$APP' && PATH='$NODE_DIR/bin':\$PATH npm ci --omit=dev --no-audit --no-fund --loglevel=error"
-systemctl restart inventory 2>/dev/null || true
-echo "Updated ${OLD:0:7} -> ${NEW:0:7}"
-UPD
-chmod 755 /usr/local/bin/inventory-update
+install -m 755 "$APP/scripts/inventory-update.sh" /usr/local/bin/inventory-update
 if [ -z "${TEST_MODE:-}" ]; then
   cat > /etc/systemd/system/inventory.service <<UNIT
 [Unit]
@@ -155,12 +142,13 @@ UNIT
   systemctl daemon-reload
   systemctl enable --now inventory-update.timer >/dev/null
   systemctl enable inventory >/dev/null
-  systemctl restart inventory
+  systemctl restart inventory 9>&-
 else
-  as_app bash -c "cd '$APP' && nohup '$NODE' --env-file='$ENVF' server.js > '$(dirname "$ENVF")/app.log' 2>&1 < /dev/null &"
+  as_app bash -c "cd '$APP' && nohup '$NODE' --env-file='$ENVF' server.js > '$(dirname "$ENVF")/app.log' 2>&1 < /dev/null &" 9>&-
 fi
 ok=""; for i in $(seq 1 30); do curl -fsS "http://127.0.0.1:$PORT/healthz" >/dev/null 2>&1 && { ok=1; break; }; sleep 1; done
 [ -n "$ok" ] || fail "The app did not start. See why with: journalctl -u inventory -n 50 --no-pager"
+exec 9>&-; /usr/local/bin/inventory-update --adopt || true # this is the version to go back to if the next one doesn't start
 
 say "8/8 Accounts"
 NEWACC=""

@@ -34,7 +34,8 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid 
 @media(max-width:600px){.u{grid-template-columns:minmax(0,1fr)}.u .acts{justify-content:start}}
 .tag{display:inline-block;font-size:12px;border-radius:999px;padding:1px 9px;background:var(--soft);margin-inline-start:6px}
 .tag.off{background:#d44c5922;color:var(--r)}
-.msg{min-height:1.5em;margin:10px 0 0;font-size:14px}.msg.bad{color:var(--r)}.msg.good{color:var(--ok)}
+.msg{min-height:1.5em;margin:10px 0 0;font-size:14px;scroll-margin:24px}.msg.bad{color:var(--r)}.msg.good{color:var(--ok)}
+.row>.msg{flex:1 0 100%;min-height:0;margin:0}.row>.msg:empty{position:absolute}
 dialog{border:0;border-radius:16px;padding:18px;width:min(420px,94vw);background:var(--card);color:var(--txt);box-shadow:0 16px 48px #0004}
 .scope{display:grid;gap:6px}.scope:empty{display:none}.scope b{font-size:13px}
 .chips{display:flex;flex-wrap:wrap;gap:8px}.chips label{display:flex;align-items:center;gap:6px;background:var(--soft);border-radius:999px;padding:6px 12px;font-size:14px;font-weight:500;cursor:pointer}
@@ -43,6 +44,8 @@ dialog{border:0;border-radius:16px;padding:18px;width:min(420px,94vw);background
 .lnk{display:block;direction:ltr;text-align:left;font-size:12.5px;color:var(--a);word-break:break-all;margin-top:4px;user-select:all}
 .u.off .lnk{color:var(--mut);text-decoration:line-through}
 dialog::backdrop{background:#0006}
+button:disabled{opacity:.55;cursor:default}
+.pv{display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between;background:#b7791f;color:#fff;padding:10px 16px}.pv[hidden]{display:none}.pv button{background:#fff;color:#7a4f0e;min-height:38px}
 .lg{border-top:1px solid var(--line);padding:10px 0}.lg:first-child{border-top:0}.lg b{color:var(--ink);font-weight:600}.lg small{color:var(--mut);display:block;font-size:12.5px}
 .lg details{margin-top:4px}.lg summary{cursor:pointer;color:var(--a);font-size:13.5px;min-height:28px}.lg ul{margin:4px 0 0;padding-inline-start:18px;font-size:13.5px}.lg li{margin:2px 0;overflow-wrap:anywhere}dialog form{display:grid;gap:12px}dialog .row{justify-content:end}
 </style>
@@ -50,6 +53,7 @@ dialog::backdrop{background:#0006}
 <body>
 <header><a href="/"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 6l6 6-6 6M21 12H4"/></svg>رجوع للبرنامج</a><h1>الإعدادات</h1></header>
 <main>
+  <section id="pvSec" class="pv" hidden><span>وضع المعاينة: مفيش أي حاجة بتتحفظ من الصفحة دي لحد ما ترجع لحسابك.</span><button type="button" id="pvStop">رجوع لحسابي</button></section>
   <section id="usersSec" hidden>
     <h2>المستخدمين</h2>
     <p class="hint"><b>مدير عام:</b> كل حاجة، وهو الوحيد اللي بيشوف الأسعار والتكاليف ويشتغل على جولدن ويف. <b>مدير مخازن:</b> كل مخازن أوركيم، ويعتمد الجرد ويعدّل الأرصدة. <b>أمين مخزن:</b> المخازن اللي تختارها له بس، يرفع الجرد ويراجعه. <b>متابع:</b> يشوف كميات مخازن أوركيم من غير أي تعديل. محدش غير المدير العام بيشوف أسعار أو تكاليف.</p>
@@ -104,8 +108,10 @@ dialog::backdrop{background:#0006}
 
   <section id="backupSec" hidden>
     <h2>النسخ الاحتياطي</h2>
-    <p class="hint">البرنامج بيعمل نسخة لوحده كل ليلة على السيرفر وبيحتفظ بآخر 14 نسخة. نزّل نسخة على جهازك كل أسبوع كمان، علشان تبقى معاك لو حصلت مشكلة في السيرفر نفسه.</p>
-    <div class="row"><button class="p" type="button" id="exp">نزّل نسخة على جهازك</button><span class="hint" id="lastDl" style="align-self:center"></span></div>
+    <p class="hint">البرنامج بيعمل نسخة لوحده كل ليلة على السيرفر وبيحتفظ بآخر 14 نسخة (أقل لو المساحة على السيرفر قليلة). نزّل نسخة على جهازك كل أسبوع كمان، علشان تبقى معاك لو حصلت مشكلة في السيرفر نفسه.</p>
+    <p class="hint" id="bSize"></p>
+    <div class="row"><button class="p" type="button" id="exp">نزّل نسخة على جهازك</button><button type="button" id="expD">نزّل البيانات من غير الصور</button><span class="hint" id="lastDl" style="align-self:center;margin:0"></span></div>
+    <p class="msg" id="dlMsg" role="status"></p>
     <h3 style="margin:16px 0 6px;font-size:15px">النسخ اللي على السيرفر</h3>
     <div id="snaps" class="hint">بيحمّل…</div>
     <details style="margin-top:14px"><summary style="cursor:pointer;font-weight:600">رجّع بيانات من ملف</summary>
@@ -136,6 +142,7 @@ dialog::backdrop{background:#0006}
 <dialog id="pwDlg"><form method="dialog" id="pwDlgF">
   <h2 id="pwDlgT">كلمة سر جديدة</h2>
   <label for="pwDlgIn" style="display:grid;gap:4px;font-size:13px;font-weight:500">كلمة السر (8 على الأقل)<input id="pwDlgIn" dir="ltr" type="text" autocomplete="new-password" minlength="8" required></label>
+  <p class="msg bad" id="pwDlgErr" style="margin:0"></p>
   <div class="row"><button type="button" id="pwDlgX">إلغاء</button><button class="p" type="submit">حفظ</button></div>
 </form></dialog>
 
@@ -162,12 +169,22 @@ function scopeText(u) {
 }
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 async function api(url, data, method) {
-  const r = await fetch(url, { method: method || (data ? 'POST' : 'GET'), headers: H, body: data ? JSON.stringify(data) : undefined });
+  let r;
+  const blob = data instanceof Blob;
+  try { r = await fetch(url, { method: method || (data ? 'POST' : 'GET'), headers: blob ? { ...H, 'Content-Type': 'application/octet-stream', ...(data.zipped ? { 'Content-Encoding': 'gzip' } : {}) } : H, body: blob ? data : data ? JSON.stringify(data) : undefined }); }
+  catch { throw new Error('مفيش اتصال بالسيرفر. اتأكد من النت وجرّب تاني.'); }
   const body = await r.json().catch(() => ({}));
   if (r.status === 401) location.href = '/login';
-  if (!r.ok) throw new Error(body.message || 'حصلت مشكلة.');
+  if (!r.ok) { const e = new Error(body.message || (r.status === 413 ? 'الملف كبير قوي.' : 'السيرفر مش بيرد دلوقتي. جرّب كمان دقيقة.')); e.code = body.code; throw e; } // no code: it wasn't our server that answered
   return body;
 }
+// A second press while the first is still on its way does nothing.
+const once = (fn) => { let on = false; return async (e) => {
+  if (e.type === 'submit') e.preventDefault();
+  if (on) return;
+  const b = e.submitter || e.target.closest('button'); on = true; if (b) b.disabled = true;
+  try { await fn(e); } finally { on = false; if (b) b.disabled = false; }
+}; };
 function say(el, text, ok) { el.textContent = text; el.className = 'msg ' + (ok ? 'good' : 'bad'); }
 
 let me = null, pwFor = null;
@@ -184,36 +201,40 @@ async function loadUsers() {
 }
 (async () => {
   me = await api('/api/me');
+  $('#pvSec').hidden = !me.previewing;
   if (me.realRole === 'admin') { $('#usersSec').hidden = false; $('#backupSec').hidden = false; $('#linksSec').hidden = false; $('#logSec').hidden = false; await loadUsers(); await loadLinks(); loadSnaps(); loadLog(); }
 })().catch((e) => say($('#pwMsg'), e.message));
 
-$('#users').addEventListener('click', async (e) => {
+$('#pvStop').addEventListener('click', once(async () => {
+  try { await api('/api/preview/stop', {}); } catch (e) { alert(e.message); return; }
+  try { const o = sessionStorage.getItem('orgBeforePreview'); if (o) localStorage.setItem('org', o); sessionStorage.removeItem('orgBeforePreview'); } catch { /* private window */ }
+  location.reload();
+}));
+$('#users').addEventListener('click', once(async (e) => {
   const a = e.target.closest('[data-act]'), p = e.target.closest('[data-pw]'), g = e.target.closest('[data-perm]');
   if (g) { const u = USERS.find((x) => String(x.id) === g.dataset.perm); permFor = u; $('#permT').textContent = 'صلاحيات ' + (u.name || u.username); $('#permRole').innerHTML = roleOptions(u.role); $('#permScope').innerHTML = scopeHTML(u.role, u.scope, 'pm'); $('#permErr').textContent = ''; $('#permDlg').showModal(); }
   if (a) { try { await api('/api/users/' + a.dataset.act, { active: a.dataset.on === '1' }); say($('#uMsg'), a.dataset.on === '1' ? 'الحساب اتفعّل.' : 'الحساب اتوقف، واتقفلت جلساته.', true); } catch (err) { say($('#uMsg'), err.message); } loadUsers(); }
-  if (p) { pwFor = p.dataset.pw; $('#pwDlgT').textContent = 'كلمة سر جديدة لـ ' + p.dataset.n; $('#pwDlgIn').value = ''; $('#pwDlg').showModal(); }
-});
+  if (p) { pwFor = p.dataset.pw; $('#pwDlgT').textContent = 'كلمة سر جديدة لـ ' + p.dataset.n; $('#pwDlgIn').value = ''; $('#pwDlgErr').textContent = ''; $('#pwDlg').showModal(); }
+}));
 $('#pwDlgX').addEventListener('click', () => $('#pwDlg').close());
 $('#permX').addEventListener('click', () => $('#permDlg').close());
 $('#permRole').addEventListener('change', () => { $('#permScope').innerHTML = scopeHTML($('#permRole').value, permFor?.role === $('#permRole').value ? permFor.scope : {}, 'pm'); });
 $('#nuRole').addEventListener('change', () => { $('#nuScope').innerHTML = scopeHTML($('#nuRole').value, {}, 'nu'); });
-$('#permF').addEventListener('submit', async (e) => {
-  e.preventDefault();
+$('#permF').addEventListener('submit', once(async (e) => {
   try { await api('/api/users/' + permFor.id, { role: $('#permRole').value, scope: readScope($('#permScope'), 'pm') }); $('#permDlg').close(); say($('#uMsg'), 'اتحفظت الصلاحيات. المستخدم هيحتاج يدخل تاني.', true); loadUsers(); }
   catch (err) { $('#permErr').textContent = err.message; }
-});
-$('#pwDlgF').addEventListener('submit', async (e) => {
-  e.preventDefault();
-  try { await api('/api/users/' + pwFor, { password: $('#pwDlgIn').value }); $('#pwDlg').close(); say($('#uMsg'), 'اتغيّرت كلمة السر. ابعتها للموظف بنفسك.', true); } catch (err) { say($('#uMsg'), err.message); }
-});
-$('#newU').addEventListener('submit', async (e) => {
-  e.preventDefault(); const f = e.target;
+}));
+$('#pwDlgF').addEventListener('submit', once(async (e) => {
+  try { await api('/api/users/' + pwFor, { password: $('#pwDlgIn').value }); $('#pwDlg').close(); say($('#uMsg'), 'اتغيّرت كلمة السر. ابعتها للموظف بنفسك.', true); } catch (err) { $('#pwDlgErr').textContent = err.message; }
+}));
+$('#newU').addEventListener('submit', once(async (e) => {
+  const f = e.target;
   try { await api('/api/users', { name: f.name.value, username: f.username.value, role: f.role.value, scope: readScope($('#nuScope'), 'nu'), password: f.password.value }); f.reset(); $('#nuScope').innerHTML = scopeHTML($('#nuRole').value, {}, 'nu'); say($('#uMsg'), 'المستخدم اتضاف.', true); loadUsers(); } catch (err) { say($('#uMsg'), err.message); }
-});
-$('#pwF').addEventListener('submit', async (e) => {
-  e.preventDefault(); const f = e.target;
+}));
+$('#pwF').addEventListener('submit', once(async (e) => {
+  const f = e.target;
   try { await api('/api/me/password', { current: f.current.value, next: f.next.value }); f.reset(); say($('#pwMsg'), 'كلمة السر اتغيّرت.', true); } catch (err) { say($('#pwMsg'), err.message); }
-});
+}));
 // ---------- upload links ----------
 let LINKS = [], LWH = [], lkFor = null;
 const linkUrl = (l) => location.origin + '/u/' + l.token;
@@ -239,7 +260,7 @@ async function loadLinks() {
 async function copyText(t) {
   try { await navigator.clipboard.writeText(t); return true; } catch { prompt('انسخ اللينك:', t); return false; }
 }
-$('#links').addEventListener('click', async (e) => {
+$('#links').addEventListener('click', once(async (e) => {
   const b = e.target.closest('button'); if (!b) return;
   const l = LINKS.find((x) => x.id === (b.dataset.copy || b.dataset.wa || b.dataset.edit || b.dataset.rot || b.dataset.lon)); if (!l) return;
   const m = $('#lMsg');
@@ -255,29 +276,32 @@ $('#links').addEventListener('click', async (e) => {
       say(m, b.dataset.on === '1' ? 'اللينك اتفتح تاني.' : 'اللينك اتقفل، ومحدش هيقدر يرفع منه.', true);
     }
   } catch (err) { say(m, err.message); }
-});
+}));
 $('#lkX').addEventListener('click', () => $('#lkDlg').close());
-$('#lkF').addEventListener('submit', async (e) => {
-  e.preventDefault();
+$('#lkF').addEventListener('submit', once(async (e) => {
   try { await api('/api/links/' + lkFor.id, { label: $('#lkLabel').value, whs: [...$('#lkWh').querySelectorAll('input:checked')].map((i) => i.value) }); $('#lkDlg').close(); await loadLinks(); say($('#lMsg'), 'اتحفظ.', true); }
   catch (err) { $('#lkErr').textContent = err.message; }
-});
-$('#newL').addEventListener('submit', async (e) => {
-  e.preventDefault();
+}));
+$('#newL').addEventListener('submit', once(async (e) => {
   try {
-    const { id } = await api('/api/links', { label: $('#nlLabel').value, whs: [...$('#nlWh').querySelectorAll('input:checked')].map((i) => i.value) });
+    const data = { label: $('#nlLabel').value, whs: [...$('#nlWh').querySelectorAll('input:checked')].map((i) => i.value) };
+    const { id } = await api('/api/links', data).catch((err) => {
+      if (err.code !== 'exists') throw err;
+      if (confirm(err.message + '\n\nالأحسن تبعت اللينك الموجود. تعمل لينك تاني برضه؟')) return api('/api/links', { ...data, again: true });
+      throw new Error('محصلش أي تغيير. اللينك الموجود ظاهر فوق في القايمة.');
+    });
     $('#nlLabel').value = ''; $('#nlWh').querySelectorAll('input').forEach((i) => { i.checked = false; });
     await loadLinks(); say($('#lMsg'), 'اللينك اتعمل. دوس «نسخ اللينك» أو «ابعت واتساب» علشان تبعته.', true);
     document.querySelector(`[data-copy="${id}"]`)?.scrollIntoView({ behavior: 'smooth', block: 'center' });
   } catch (err) { say($('#lMsg'), err.message); }
-});
+}));
 
 // ---------- the log ----------
 let lgBefore = 0, lgW = {};
-const LF = { name: 'الاسم', size: 'الحجم', code: 'الكود', barcode: 'الباركود', type: 'التصنيف', unit: 'الوحدة', min: 'الحد الأدنى', cost: 'التكلفة', price: 'سعر البيع', pkgSize: 'وزن العبوة', pkgUnit: 'وحدة الوزن', photo: 'الصورة', archived: 'محذوف',
+const LF = { line: 'النشاط', address: 'العنوان', tax: 'الرقم الضريبي', reg: 'السجل التجاري', foot: 'آخر سطر في الفاتورة', logo: 'اللوجو', name: 'الاسم', size: 'الحجم', code: 'الكود', barcode: 'الباركود', type: 'التصنيف', unit: 'الوحدة', min: 'الحد الأدنى', cost: 'التكلفة', price: 'سعر البيع', pkgSize: 'وزن العبوة', pkgUnit: 'وحدة الوزن', photo: 'الصورة', archived: 'محذوف',
   stock: 'الرصيد', phone: 'التليفون', opening: 'رصيد أول المدة', note: 'ملاحظة', chqStatus: 'حالة الشيك', status: 'الحالة', profit: 'الربح', total: 'الإجمالي', lines: 'الأرقام', holder: 'صاحب المكان', aliases: 'أسماء تانية', keep: 'سيبه برصيده', summary: 'ملخص', partyName: 'الاسم', gone: 'اتصفّر', voidReason: 'سبب الإلغاء', chqDate: 'تاريخ الصرف أو الارتداد', amount: 'المبلغ', ref: 'البيان' };
-const LC = { items: 'صنف', moves: 'حركة', invoices: 'فاتورة بيع', purchases: 'فاتورة شراء', payments: 'دفعة', parties: 'عميل أو مورد', counts: 'جرد', warehouses: 'مخزن', inbox: 'جرد من اللينك' };
-const LSKIP = new Set(['costLog', 'costBefore', 'voidAt', 'voidBy', 'appliedAt', 'appliedBy', 'chqAt', 'doneAt', 'doneBy', 'v', 'system', 'after', 'reviewed', 'flags', 'extra', 'nopair', 'replies', 'priceBefore', 'photos', 'count', 'docId', 'wasDoc', 'convTo', 'convFrom', 'conv', 'cust', 'party']);
+const LC = { items: 'صنف', moves: 'حركة', invoices: 'فاتورة بيع', purchases: 'فاتورة شراء', payments: 'دفعة', parties: 'عميل أو مورد', counts: 'جرد', warehouses: 'مخزن', inbox: 'جرد من اللينك', settings: 'بيانات الشركة' };
+const LSKIP = new Set(['costLog', 'openLog', 'avg', 'costBefore', 'voidAt', 'voidBy', 'appliedAt', 'appliedBy', 'chqAt', 'doneAt', 'doneBy', 'v', 'system', 'after', 'reviewed', 'flags', 'extra', 'ignored', 'nopair', 'replies', 'priceBefore', 'photos', 'count', 'docId', 'wasDoc', 'convTo', 'convFrom', 'conv', 'cust', 'party']);
 const LV = { ok: 'شغالة', void: 'ملغاة', draft: 'مسودة', applied: 'معتمد', pending: 'معلّق', collected: 'اتصرف', bounced: 'مرتد', new: 'جديد', done: 'اتعمل منه مسودة', dismissed: 'اتشال' };
 const lv = (v) => (v == null || v === '' ? 'فاضي' : v === true ? 'أيوه' : v === false ? 'لأ' : typeof v === 'number' ? v.toLocaleString('en-US', { maximumFractionDigits: 3 }) : Array.isArray(v) ? v.length + ' سطر' : typeof v === 'object' ? '…' : LV[v] || lgW[v] || String(v).slice(0, 80));
 function lgLines(x) {
@@ -288,7 +312,7 @@ function lgLines(x) {
     if (LSKIP.has(k)) continue;
     if (d.sub) { if (k === 'stock') for (const [w, [a, b]] of Object.entries(d.sub)) out.push(who + ': الرصيد في ' + (lgW[w] || 'مخزن') + ' كان ' + lv(a ?? 0) + ' وبقى ' + lv(b ?? 0)); else if (k === 'lines') out.push(who + ': ' + Object.keys(d.sub).length + ' رقم اتغيّر'); }
     else if (k === 'lines') out.push(who + ': تكلفة الأصناف في الفاتورة اتصححت');
-    else if (k === 'photo') out.push(who + ': الصورة ' + (d[1] ? 'اتغيّرت' : 'اتشالت'));
+    else if (k === 'photo' || k === 'logo') out.push(who + (k === 'logo' ? ': اللوجو ' : ': الصورة ') + (d[1] ? 'اتغيّر' : 'اتشال') + (k === 'logo' ? '' : 'ت'));
     else out.push(who + ': ' + (LF[k] || k) + ' كان ' + lv(d[0]) + ' وبقى ' + lv(d[1]));
   }
   return out;
@@ -309,64 +333,115 @@ async function loadLog(more) {
   } catch (err) { L.textContent = err.message; }
 }
 $('#lgF').addEventListener('submit', (e) => { e.preventDefault(); loadLog(); });
-$('#lgM').addEventListener('click', () => loadLog(true));
+$('#lgM').addEventListener('click', once(() => loadLog(true)));
 
-const AR = { warehouses: 'مخازن', items: 'أصناف', moves: 'حركات', counts: 'جرود', invoices: 'فواتير بيع', purchases: 'فواتير شراء', parties: 'عملاء وموردين', payments: 'دفعات', inbox: 'جرد من اللينك', pictures: 'صور وملفات' };
+const AR = { warehouses: 'مخازن', items: 'أصناف', moves: 'حركات', counts: 'جرود', invoices: 'فواتير بيع', purchases: 'فواتير شراء', parties: 'عملاء وموردين', payments: 'دفعات', inbox: 'جرد من اللينك', settings: 'بيانات الشركة', pictures: 'صور وملفات' };
 const whenT = (d) => new Date(d).toLocaleString('ar-EG-u-nu-latn', { dateStyle: 'medium', timeStyle: 'short' });
-const size = (b) => (b > 1048576 ? (b / 1048576).toFixed(1) + ' ميجا' : Math.max(1, Math.round(b / 1024)) + ' كيلوبايت');
+const size = (b) => (b >= 1073741824 ? (b / 1073741824).toFixed(1) + ' جيجا' : b > 1048576 ? (b / 1048576).toFixed(1) + ' ميجا' : Math.max(1, Math.round(b / 1024)) + ' كيلوبايت');
+const show = (el) => el.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+const nap = (ms) => new Promise((ok) => setTimeout(ok, ms));
+const ago = (t) => { const d = Math.floor((Date.now() - new Date(t)) / 864e5); return d === 0 ? 'النهارده' : d === 1 ? 'امبارح' : 'من ' + d + ' يوم'; };
+const snapMsg = new Map(); // what is said about a copy stays in its own row, also when the list is drawn again
 async function loadSnaps() {
   try {
-    const { list, lastDownload } = await api('/api/backups');
-    const days = lastDownload ? Math.floor((Date.now() - new Date(lastDownload)) / 864e5) : null;
-    $('#lastDl').textContent = days === null ? 'لسه منزّلتش نسخة على جهازك.' : 'آخر مرة نزّلت نسخة: ' + (days === 0 ? 'النهارده' : days === 1 ? 'امبارح' : 'من ' + days + ' يوم') + '.';
+    const { list, lastDownload, lastData, size: z, free } = await api('/api/backups?sizes=1');
+    $('#lastDl').textContent = (lastDownload ? 'آخر مرة نزّلت نسخة: ' + ago(lastDownload) + '.' : 'لسه منزّلتش نسخة على جهازك.') + (lastData ? ' آخر مرة نزّلت البيانات بس: ' + ago(lastData) + '.' : '');
+    const full = z.data + z.pictures * 4 / 3, night = list.find((x) => x.kind === 'nightly');
+    $('#bSize').textContent = `البيانات ${size(z.data)}، و${z.files ? 'الصور والملفات ' + size(z.pictures) + ' (' + z.files + ' ملف)' : 'مفيش صور لسه'}. النسخة الكاملة حوالي ${size(full)}. الفاضي على السيرفر ${size(free)}.`;
     $('#snaps').innerHTML = list.length ? '' : 'أول نسخة هتتعمل الليلة دي.';
+    const warn = [night && Date.now() - new Date(night.at) > 2.5 * 864e5 ? 'آخر نسخة تلقائية ' + ago(night.at) + '. النسخ اللي بتتعمل كل ليلة واقفة، كلّم المبرمج.' : '', free < 1.5 * 1073741824 + full ? 'المساحة الفاضية على السيرفر قليلة (' + size(free) + ')، والنسخ الجديدة ممكن تقف. نزّل نسخة على جهازك.' : ''].filter(Boolean);
+    for (const w of warn) { const d = document.createElement('p'); d.className = 'msg bad'; d.textContent = w; $('#snaps').append(d); }
     for (const x of list) {
       const d = document.createElement('div'); d.className = 'row'; d.style.cssText = 'align-items:center;border-top:1px solid var(--line,#ddd);padding:8px 0;margin:0';
-      const t = document.createElement('span'); t.style.flex = '1 1 200px'; t.textContent = (x.kind === 'nightly' ? 'نسخة تلقائية' : 'اتحفظت قبل استرجاع') + ' · ' + whenT(x.at) + ' · ' + size(x.size);
-      const a = document.createElement('button'); a.type = 'button'; a.textContent = 'نزّلها'; a.onclick = () => { location.href = '/api/backups/' + x.name; setTimeout(loadSnaps, 3000); };
-      const b = document.createElement('button'); b.type = 'button'; b.textContent = 'ارجع لها'; b.onclick = () => bring('/api/backups/' + x.name + '/restore', null, 'replace', b);
-      d.append(t, a, b); $('#snaps').append(d);
+      const t = document.createElement('span'); t.style.flex = '1 1 260px'; t.textContent = (x.kind === 'nightly' ? 'نسخة تلقائية' : 'اتحفظت قبل استرجاع') + ' · ' + whenT(x.at) + ' · ' + size(x.size);
+      const m = snapMsg.get(x.name) || document.createElement('p'); snapMsg.set(x.name, m); if (!m.className) { m.className = 'msg'; m.setAttribute('role', 'status'); }
+      const a = document.createElement('button'); a.type = 'button'; a.textContent = 'نزّلها'; a.onclick = () => download(a, '/api/backups/' + x.name, { name: x.name }, m);
+      const b = document.createElement('button'); b.type = 'button'; b.textContent = 'ارجع لها'; b.onclick = () => bring('/api/backups/' + x.name + '/restore?', 'replace', b, m);
+      d.append(t, a, b, m); $('#snaps').append(d);
     }
   } catch (err) { $('#snaps').textContent = err.message; }
 }
-$('#exp').addEventListener('click', () => { location.href = '/api/export'; setTimeout(loadSnaps, 3000); });
-async function send(url, body) {
-  const h = { ...H }; if (body) h['Content-Type'] = 'application/json';
-  if (body && window.CompressionStream) { body = await new Response(new Blob([body]).stream().pipeThrough(new CompressionStream('gzip'))).blob(); h['Content-Encoding'] = 'gzip'; }
-  const r = await fetch(url, { method: 'POST', headers: h, body }), j = await r.json().catch(() => ({}));
-  if (r.status === 401) location.href = '/login';
-  if (!r.ok) throw new Error(j.message || (r.status === 413 ? 'الملف كبير قوي.' : 'حصلت مشكلة.'));
-  return j;
+// The browser downloads the file by itself, so a big file never sits in the page's memory. The page follows it
+// from the server's side, and says when it is finished or when it stopped in the middle.
+async function download(btn, url, what, m = $('#dlMsg')) {
+  btn.disabled = true; say(m, 'بيجهّز النسخة…', true); show(m);
+  try {
+    const { t, size: all } = await api('/api/export/start', what);
+    const a = document.createElement('a'); a.href = url + (url.includes('?') ? '&' : '?') + 't=' + t; a.download = ''; document.body.append(a); a.click(); a.remove();
+    for (let k = 1, miss = 0; ; k++) {
+      await nap(k < 6 ? 500 : 2000);
+      let s; try { s = await api('/api/export/state/' + t); miss = 0; } catch (err) { if (err.code || ++miss > 5) throw err; continue; }
+      if (s.state === 'done') { say(m, 'النسخة نزلت على جهازك (' + size(s.sent) + ').', true); loadSnaps(); return; }
+      if (s.state === 'failed') throw new Error('التنزيل وقف قبل ما يكمل، والملف اللي نزل ناقص ومينفعش. امسحه ودوس تنزيل تاني.');
+      if (s.state === 'waiting' && k > 10) throw new Error('التنزيل مبدأش. جرّب تاني، ولو المتصفح سألك عن التنزيل وافق.');
+      if (s.state === 'running') say(m, 'بينزّل… ' + size(s.sent) + ' من حوالي ' + size(all) + '. سيب الصفحة مفتوحة لحد ما يخلص.', true);
+    }
+  } catch (err) { say(m, err.message); } finally { btn.disabled = false; }
+}
+$('#exp').addEventListener('click', () => download($('#exp'), '/api/export', {}));
+$('#expD').addEventListener('click', () => download($('#expD'), '/api/export?only=data', { only: 'data' }));
+
+// Sends the file in pieces: a phone can't hold a big file in memory, and the server refuses a big request.
+// A piece whose reply got lost is sent again to the same place.
+const stay = (e) => e.preventDefault();
+async function sendFile(file, zipped, m) {
+  const K = 1024, { id } = await api('/api/import/file', { size: file.size });
+  let at = 0, piece = 2048 * K, miss = 0;
+  addEventListener('beforeunload', stay);
+  try {
+    while (at < file.size) {
+      say(m, 'بيرفع الملف… ' + Math.floor(at / file.size * 100) + '٪ من ' + size(file.size) + '. سيب الصفحة مفتوحة.', true);
+      const t0 = Date.now();
+      try {
+        let b = file.slice(at, at + piece);
+        if (!zipped && window.CompressionStream) { b = await new Response(b.stream().pipeThrough(new CompressionStream('gzip'))).blob(); b.zipped = true; }
+        const { size: now } = await api('/api/import/file/' + id + '?at=' + at, b), ms = Date.now() - t0;
+        if (now > at) miss = 0; else if (++miss > 5) throw Object.assign(new Error('الملف مش بيتقري من الجهاز. اختاره تاني.'), { code: 'read' });
+        at = now; piece = ms < 4000 ? Math.min(8192 * K, piece * 2) : ms > 25000 ? Math.max(256 * K, piece / 2) : piece;
+      } catch (err) { if (err.code || ++miss > 6) throw err; piece = Math.max(256 * K, piece / 2); await nap(miss * 1500); }
+    }
+    return id;
+  } catch (err) { api('/api/import/file/' + id + '/drop', {}).catch(() => {}); throw err; } finally { removeEventListener('beforeunload', stay); }
+}
+// Starts a piece of work on the server and waits for its answer, also when the phone sleeps or the line drops in the middle.
+async function work(url, m) {
+  const job = Array.from(crypto.getRandomValues(new Uint8Array(15)), (b) => (b % 36).toString(36)).join('');
+  for (let k = 0, miss = 0, on = false; ; k++) {
+    let j; try { if (!on) { await api(url + '&job=' + job, {}); on = true; } j = await api('/api/import/job/' + job); miss = 0; } catch (err) { if (err.code || ++miss > 40) throw err; await nap(3000); continue; }
+    if (j.done) return j.result;
+    if (j.step) say(m, j.step + (j.of ? ' ' + j.n + ' من ' + j.of : '') + '…', true);
+    await nap(k < 5 ? 250 : 1200);
+  }
 }
 // Says what would happen, asks, then does it. The server saves a copy of the current data first.
-async function bring(url, body, mode, btn) {
-  const m = $('#bMsg'); btn.disabled = true; say(m, 'بيراجع الملف…', true);
+async function bring(url, mode, btn, m, drop) {
+  btn.disabled = true; say(m, 'بيراجع الملف…', true); show(m);
   try {
-    const c = await send(url + '?check=1', body), L = [];
+    if (typeof url === 'function') url = await url(m);
+    const c = await work(url + 'check=1', m), L = [];
     L.push('النسخة ' + (c.exportedAt ? 'من ' + whenT(c.exportedAt) : 'من غير تاريخ') + '، وفيها: ' + [...Object.entries(c.by).filter(([, v]) => v.file).map(([k, v]) => (AR[k] || k) + ' ' + v.file), ...(c.assets ? ['صور وملفات ' + c.assets] : [])].join('، ') + '.');
     if (mode === 'replace') L.push('كل البيانات هترجع لحالة النسخة دي بالظبط:', '• ' + c.changed + ' سجل هيرجع لشكله القديم' + (c.newer ? '، منهم ' + c.newer + ' اتعدّلوا بعد النسخة' : '') + '.', '• ' + c.onlyHere + ' سجل موجودين دلوقتي ومش في النسخة هيتشالوا.', '• ' + c.fresh + ' سجل ناقصين هيرجعوا.');
-    else if (mode === 'merge') L.push('• ' + c.fresh + ' سجل ناقصين هيتضافوا.', '• ' + c.changed + ' سجل مختلفين هياخدوا كلام الملف' + (c.newer ? '، منهم ' + c.newer + ' اتعدّلوا بعد الملف وتعديلهم هيضيع' : '') + '.', '• ' + c.onlyHere + ' سجل مش في الملف هيفضلوا زي ما هم.');
+    else if (mode === 'merge') L.push('• ' + c.fresh + ' سجل ناقصين هيتضافوا.', '• ' + c.changed + ' سجل مختلفين هياخدوا كلام الملف' + (c.newer ? '، منهم ' + c.newer + ' اتعدّلوا بعد الملف وتعديلهم هيضيع' : '') + '.', '• ' + c.onlyHere + ' سجل مش في الملف هيفضلوا زي ما هم.', ...(c.stock ? ['تنبيه: رصيد ' + c.stock + ' صنف هيرجع لرقم الملف، بس الحركات والجرد اللي اتسجلوا بعده هيفضلوا، فالأرصدة مش هتطابق الحركات. لو عاوز ترجع لحالة النسخة، اختار «ارجع لحالة الملف بالظبط».'] : []));
     else L.push(c.docs ? '• ' + c.fresh + ' سجل ناقصين هيتضافوا.' : '• الصور والملفات الناقصة بس هتتضاف.', '• مفيش أي حاجة موجودة دلوقتي هتتغيّر' + (c.changed ? '، حتى الـ' + c.changed + ' سجل المختلفين عن الملف' : '') + '.');
     if (c.missingFiles) L.push('تنبيه: ' + c.missingFiles + ' صورة أو ملف مذكورين في النسخة ومش موجودين.');
     L.push('', 'قبل أي تغيير هتتحفظ نسخة من بياناتك الحالية على السيرفر. تكمّل؟');
-    if (!confirm(L.join('\n'))) { say(m, 'محصلش أي تغيير.', true); return; }
+    if (!confirm(L.join('\n'))) { if (drop) drop(); say(m, 'محصلش أي تغيير.', true); return; }
     say(m, 'بيرجّع البيانات…', true);
-    const r = await send(url + '?mode=' + mode, body);
+    const r = await work(url + 'mode=' + mode, m);
     say(m, 'تمام. ' + (Object.entries(r.counts).filter(([, v]) => v).map(([k, v]) => (AR[k] || k) + ' ' + v).join('، ') || 'مكانش فيه حاجة ناقصة') + '.' + (r.missingFiles ? ' فيه ' + r.missingFiles + ' صورة أو ملف مش موجودين.' : ''), true);
-    loadSnaps();
+    await loadSnaps();
+    if (!m.isConnected) { say($('#dlMsg'), m.textContent, true); m = $('#dlMsg'); } // that copy was the oldest one, and it is no longer in the list
   } catch (err) { say(m, err.message); } finally { btn.disabled = false; }
+  show(m);
 }
-$('#imp').addEventListener('click', async () => {
-  const file = $('#impFile').files[0], m = $('#bMsg');
+$('#imp').addEventListener('click', once(async () => {
+  const file = $('#impFile').files[0], m = $('#bMsg'); let id = null;
   if (!file) return say(m, 'اختار ملف الأول.');
-  let text;
-  try {
-    const head = new Uint8Array(await file.slice(0, 2).arrayBuffer());
-    text = head[0] === 0x1f && head[1] === 0x8b ? await new Response(file.stream().pipeThrough(new DecompressionStream('gzip'))).text() : await file.text();
-    JSON.parse(text);
-  } catch { return say(m, 'الملف ده مش نسخة احتياطية سليمة.'); }
-  bring('/api/import', text, $('#impMode').value, $('#imp'));
-});
+  if (!file.size) return say(m, 'الملف فاضي، مفيهوش أي بيانات. محصلش أي تغيير.');
+  const head = new Uint8Array(await file.slice(0, 64).arrayBuffer().catch(() => new ArrayBuffer(0))), zipped = head[0] === 0x1f && head[1] === 0x8b;
+  if (!zipped && !/^\s*[{[]/.test(new TextDecoder().decode(head))) return say(m, 'الملف ده مش نسخة احتياطية سليمة.');
+  await bring(async () => { id = await sendFile(file, zipped, m); return '/api/import/file/' + id + '/run?'; }, $('#impMode').value, $('#imp'), m, () => api('/api/import/file/' + id + '/drop', {}).catch(() => {}));
+}));
 </script>
 </body>
 </html>

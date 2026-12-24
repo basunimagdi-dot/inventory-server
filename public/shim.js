@@ -10,13 +10,16 @@
   const ORGS = Array.isArray(ME.orgs) && ME.orgs.length ? ME.orgs : ['orki', 'gw'];
   try { if (!ORGS.includes(localStorage.getItem('org') || 'orki')) localStorage.setItem('org', ORGS[0]); } catch (e) {}
 
+  const OUT = 'اتسجل خروجك من البرنامج. اللي كتبته لسه قدامك: افتح البرنامج في صفحة تانية وسجّل دخول، وارجع احفظ من هنا.';
+  let signedOut = false;
   function apiError(status, body) {
-    if (status === 401) { location.href = '/login'; }
+    // Signed out. Once: with an unsaved invoice the browser asks before leaving, and he may stay and sign in from another page.
+    if (status === 401 && !signedOut) { signedOut = true; location.href = '/login'; setTimeout(() => showNote(OUT), 400); }
     const e = new Error((body && body.message) || 'request failed');
     // The app shows «مش مسموح بالحفظ من الحساب ده» for invalid_argument.
     e.code = status === 403 ? 'invalid_argument' : (body && body.code) || 'unavailable';
     e.status = status; e.body = body || {};
-    if (body && body.message && status !== 401) e.msg = body.message;
+    if (status === 401) e.msg = OUT; else if (body && body.message) e.msg = body.message;
     if (status === 403 && body && body.message) setTimeout(() => showNote(body.message), 0);
     return e;
   }
@@ -24,9 +27,11 @@
     const r = await fetch(url, Object.assign({ method: 'POST', headers: H, body: JSON.stringify(data), credentials: 'same-origin' }, opts || {}));
     const body = await r.json().catch(() => null);
     if (!r.ok) throw apiError(r.status, body);
+    signedOut = false;
     return body;
   }
   function showNote(msg) {
+    try { return toast(msg); } catch (e) {} // the page's own message, above any open window; it isn't there yet while the page loads
     const t = document.getElementById('toast');
     if (t) { t.textContent = msg; t.classList.add('on'); clearTimeout(showNote.t); showNote.t = setTimeout(() => t.classList.remove('on'), 4000); }
   }
@@ -72,7 +77,11 @@
       if (busy) { again = true; return; }
       busy = true;
       try { const s = await run(); if (alive) next(s); }
-      catch (e) { if (alive && error) error(e); else if (alive) { clearTimeout(timer); timer = setTimeout(refresh, 5000); } }
+      catch (e) {
+        if (alive && error) error(e);
+        // asked again, unless the server refused it: a lost reply must not leave old numbers on the screen
+        if (alive && !(e && e.status >= 400 && e.status < 500 && e.status !== 408 && e.status !== 429)) { clearTimeout(timer); timer = setTimeout(refresh, 5000); }
+      }
       finally { busy = false; if (again && alive) { again = false; refresh(); } }
     };
     const soon = () => { clearTimeout(timer); timer = setTimeout(refresh, 120); };
@@ -92,8 +101,9 @@
   function listen() {
     es = new EventSource('/api/events');
     es.onmessage = (ev) => { try { const { c } = JSON.parse(ev.data); (subs.get(c) || []).forEach((f) => f()); } catch (e) {} };
-    es.onopen = () => { if (wasDown) { wasDown = false; subs.forEach((set) => set.forEach((f) => f())); } };
-    es.onerror = () => { wasDown = true; };
+    es.onopen = () => { if (wasDown) { wasDown = false; subs.forEach((set) => set.forEach((f) => f())); window.dispatchEvent(new Event('live-up')); } };
+    // The page checks the connection on this and says so. After an error reply (a server restart) the browser gives up by itself.
+    es.onerror = () => { wasDown = true; window.dispatchEvent(new Event('live-down')); if (es.readyState === 2) setTimeout(listen, 5000); };
   }
   listen();
   document.addEventListener('visibilitychange', () => { if (!document.hidden) subs.forEach((set) => set.forEach((f) => f())); });
@@ -105,9 +115,11 @@
   const pending = new Map(); // which form -> {id, json} of a save whose reply never came
   const nap = (ms) => new Promise((ok) => setTimeout(ok, ms));
   async function sure(url, data) {
+    const t0 = Date.now();
     for (let k = 0; ; k++) {
       const stop = new AbortController(), t = setTimeout(() => stop.abort(), 30000);
-      try { return await post(url, data, { signal: stop.signal }); }
+      // late: sent again after this many ms. «How long ago» in the data was true at the first try.
+      try { return await post(url, k ? { ...data, late: Date.now() - t0 } : data, { signal: stop.signal }); }
       catch (e) {
         if (e.status && e.status < 500) throw e; // the server answered: refused, and nothing was saved
         if (k < 2) { await nap(k ? 2500 : 800); continue; }
@@ -130,7 +142,7 @@
       try { const r = await sure('/api/op', { op, opId: p.id, data }); pending.delete(key); return r; }
       catch (e) { if (!e.unknown) pending.delete(key); throw e; }
     },
-    read: (op, data) => post('/api/op', { op, data }),
+    read: (op, data) => { const stop = new AbortController(), t = setTimeout(() => stop.abort(), 30000); return post('/api/op', { op, data }, { signal: stop.signal }).finally(() => clearTimeout(t)); },
     // Was there a save from this form whose reply never came? Asks the server, and closes it if it never arrived.
     settle: async (key) => {
       const p = pending.get(key); if (!p) return null;
@@ -185,7 +197,8 @@
     },
   };
 
-  const services = { db, ops, gw, downloads, assets, sample };
+  // Without the pictures service the page doesn't offer to add or change a picture: the viewer would be refused.
+  const services = { db, ops, gw, downloads, assets: ME.role === 'viewer' ? null : assets, sample };
   window.claude = { use: async (name) => services[name] || null };
 
   // ---------- preview: the general manager sees the app as someone else ----------
@@ -228,6 +241,45 @@
     fit(); if (window.ResizeObserver) new ResizeObserver(fit).observe(bar);
   }
 
+  // ---------- what this role would be refused anyway isn't shown ----------
+  const VIEWER = ME.role === 'viewer', NOT_MINE = new Set([...(ME.role === 'admin' ? [] : ['#costs']), ...(VIEWER || ME.role === 'keeper' ? ['#setup'] : [])]);
+  const stayHome = () => { if (NOT_MINE.has(location.hash)) location.replace('#home'); };
+  stayHome(); addEventListener('hashchange', stayHome);
+  if (VIEWER) {
+    // A warehouse row on the home screen opens the upload form, and a draft has boxes to type in: for a viewer they are only text.
+    document.addEventListener('click', (e) => { if (e.target.closest && e.target.closest('[data-wscan]')) { e.preventDefault(); e.stopPropagation(); } }, true);
+    document.addEventListener('focusin', (e) => { if (e.target.matches('#ceTable input,#ceExtra input')) e.target.blur(); });
+  }
+
+  // ---------- change my password ----------
+  const PREVIEW = 'ده وضع المعاينة، ومفيش أي حاجة بتتحفظ فيه. ارجع لحسابك علشان تعدّل.';
+  function openPassword() {
+    if (ME.previewing) return showNote(PREVIEW);
+    const dlg = document.createElement('dialog'); dlg.className = 'pvdlg'; dlg.id = 'myPw';
+    dlg.innerHTML = '<form><h3>تغيير كلمة السر</h3><input name="username" autocomplete="username" hidden>' +
+      '<label>كلمة السر الحالية<input name="current" type="password" dir="ltr" autocomplete="current-password" required></label>' +
+      '<label>كلمة السر الجديدة (8 حروف أو أرقام على الأقل)<input name="next" type="password" dir="ltr" autocomplete="new-password" minlength="8" maxlength="200" required></label>' +
+      '<label>اكتب الجديدة تاني<input name="again" type="password" dir="ltr" autocomplete="new-password" required></label>' +
+      '<label class="pvs"><input type="checkbox" data-see>ورّيني اللي بكتبه</label><p class="pverr" role="alert"></p>' +
+      '<div class="pvx"><button type="button" data-x>إلغاء</button><button type="submit" class="pvp">حفظ</button></div></form>';
+    const f = dlg.querySelector('form'), err = dlg.querySelector('.pverr'), go = dlg.querySelector('.pvp'), el = f.elements;
+    el.username.value = ME.username; f.noValidate = true;
+    document.body.appendChild(dlg); dlg.showModal();
+    dlg.addEventListener('close', () => dlg.remove());
+    dlg.querySelector('[data-x]').addEventListener('click', () => dlg.close());
+    dlg.querySelector('[data-see]').addEventListener('change', (e) => { for (const k of ['current', 'next', 'again']) el[k].type = e.target.checked ? 'text' : 'password'; });
+    f.addEventListener('submit', async (e) => {
+      e.preventDefault(); if (go.disabled) return;
+      const say = (t, k) => { err.textContent = t; if (k) el[k].focus(); };
+      if (!el.current.value) return say('اكتب كلمة السر الحالية.', 'current');
+      if (el.next.value.length < 8) return say('كلمة السر الجديدة لازم تبقى 8 حروف أو أرقام على الأقل.', 'next');
+      if (el.next.value !== el.again.value) return say('الكلمة الجديدة مش زي بعضها في الخانتين. اكتبها تاني.', 'again');
+      go.disabled = true; say('');
+      try { await post('/api/me/password', { current: el.current.value, next: el.next.value }); dlg.close(); showNote('كلمة السر اتغيّرت. لو فاتح البرنامج على جهاز تاني هيطلب منك الكلمة الجديدة.'); }
+      catch (x) { say(x.status ? x.message : 'مفيش اتصال بالسيرفر. اتأكد من النت وجرّب تاني.', x.body && x.body.code === 'bad_password' ? 'current' : null); } finally { go.disabled = false; }
+    });
+  }
+
   // ---------- account menu (name, password, users page, sign out) ----------
   function accountMenu() {
     const bar = document.querySelector('.nbin');
@@ -238,11 +290,12 @@
       '<div class="acctm"><b></b><small></small>' + (ME.realRole === 'admin' ? '<a href="/admin">المستخدمين والنسخ الاحتياطي</a>' : '') +
       (ME.realRole === 'admin' && !ME.previewing ? '<button type="button" id="acctPreview">شوف البرنامج زي...</button>' : '') +
       (ME.previewing ? '<button type="button" id="acctPreviewStop">رجوع لحسابي</button>' : '') +
-      '<a href="/admin#password">تغيير كلمة السر</a><button type="button" id="acctOut">تسجيل خروج</button></div>';
+      '<button type="button" id="acctPw">تغيير كلمة السر</button><button type="button" id="acctOut">تسجيل خروج</button></div>';
     d.querySelector('b').textContent = ME.name || ME.username;
     d.querySelector('small').textContent = ME.username + ' · ' + (ME.roleName || '');
     bar.appendChild(d);
     d.querySelector('#acctOut').addEventListener('click', async () => { await post('/api/logout', {}).catch(() => {}); location.href = '/login'; });
+    d.querySelector('#acctPw').addEventListener('click', () => { d.open = false; openPassword(); });
     const pv = d.querySelector('#acctPreview'); if (pv) pv.addEventListener('click', () => { d.open = false; openPreviewPicker(); });
     const ps = d.querySelector('#acctPreviewStop'); if (ps) ps.addEventListener('click', stopPreview);
     document.addEventListener('click', (e) => { if (!d.contains(e.target)) d.open = false; });
@@ -260,6 +313,9 @@
     .pvl{display:grid;gap:6px}.pvl button{display:flex;justify-content:space-between;align-items:center;gap:8px;text-align:start;padding:10px 12px;border-radius:10px;border:1px solid var(--line,#e5e7eb);background:var(--card,#fff);color:var(--ink,#111);font:inherit;cursor:pointer}
     .pvl button:hover{background:var(--soft,#f3f4f6)}.pvl small{color:var(--mut,#666)}.pverr{color:#d44c59!important}.pvx{display:flex;justify-content:end}
     .pvx button{padding:8px 16px;border-radius:10px;border:0;background:var(--soft,#f3f4f6);font:inherit;cursor:pointer}
+    .pvdlg form label{display:grid;gap:4px;margin:0 0 10px;font-size:14px;font-weight:500}.pvdlg form label.pvs{display:flex;align-items:center;gap:8px;font-weight:400}
+    .pvdlg form input:not([type=checkbox]){font:inherit;font-size:16px;min-height:44px;width:100%;box-sizing:border-box;padding:0 12px;border:1px solid var(--line,#d8dadd);border-radius:10px;background:var(--card,#fff);color:var(--ink,#111)}
+    .pvdlg form input[type=checkbox]{width:18px;height:18px;margin:0}.pvdlg form .pverr{min-height:1.5em;margin:0 0 6px}.pvdlg form .pvx{gap:8px}.pvx .pvp{background:#714B67;color:#fff}.pvx button:disabled{opacity:.6}
     .pvbtn{display:inline-flex;align-items:center;gap:6px;width:auto!important;padding:0 10px!important}
     .pvbtn span{font-size:13.5px;font-weight:600}
     @media(max-width:600px){.pvbtn span{display:none}.pvbtn{padding:0!important;width:36px!important;min-width:36px!important;justify-content:center}
@@ -270,7 +326,10 @@
     .role-keeper #ceApply,.role-keeper [data-apply],.role-keeper #addItem,.role-keeper [data-qa=newItem],.role-keeper #cardFix,.role-keeper #toCosts,
     .role-keeper [data-qa=costs],.role-keeper #nav a[href="#costs"],.role-keeper #nav a[href="#setup"],.role-keeper #moreGrid a[href="#costs"],.role-keeper #moreGrid a[href="#setup"]{display:none!important}
     .role-viewer #ceApply,.role-viewer [data-apply],.role-viewer #cardFix,.role-viewer #cardEd,.role-viewer #cardMv,.role-viewer #addItem,.role-viewer #toCosts,
-    .role-viewer #qa,.role-viewer #scanBtn,.role-viewer #newCount,.role-viewer #ceSave,.role-viewer #ceDel{display:none!important}`;
+    .role-viewer #qa,.role-viewer #v-count>.tb,.role-viewer #scanBtn,.role-viewer #newCount,.role-viewer #ceSave,.role-viewer #ceDel,.role-viewer #ceRevBar,.role-viewer :is(#ceExtra,#ceTable) :is(button,select),
+    .role-viewer #nav a[href="#setup"],.role-viewer #moreGrid a[href="#setup"],.role-viewer #v-setup,.role-keeper #v-setup,.nocost #v-costs,.role-viewer [data-wscan]:has(.dot.none) small,.role-keeper #delItem{display:none!important}
+    .role-viewer [data-wscan],.role-viewer :is(#ceExtra,#ceTable) input{pointer-events:none}
+    .role-viewer :is(#ceExtra,#ceTable) input{border-color:transparent!important;background:transparent!important}`;
   css.textContent += '.nocost #toCosts,.nocost [data-qa=costs],.nocost #nav a[href="#costs"],.nocost #moreGrid a[href="#costs"],.nocost label.fl:has(input[name=cost]),.nocost #costKg{display:none!important}';
   css.textContent += ['orki', 'gw'].filter((o) => !ORGS.includes(o)).map((o) => '.orgs [data-org=' + o + ']{display:none!important}').join('');
   document.head.appendChild(css);
@@ -287,6 +346,7 @@
   // Direct link for warehouse staff: https://.../#upload opens the stocktake upload right away.
   function uploadLink() {
     if (location.hash !== '#upload') return;
+    if (VIEWER) { location.hash = 'count'; return; }
     let tries = 0;
     const t = setInterval(() => {
       tries++;

@@ -9,10 +9,9 @@ if (!username || !role || !password) {
   process.exit(1);
 }
 if (!['admin', 'wh_manager', 'accountant'].includes(role)) { console.error('From the console use admin, wh_manager or accountant; set storekeepers and viewers from the users page.'); process.exit(1); }
-const problem = passwordProblem(password);
-if (problem) { console.error('Password must be at least 8 characters.'); process.exit(1); }
+const u = username.trim().toLowerCase(), problem = passwordProblem(password, u);
+if (problem) { console.error('Choose another password: at least 8 characters, not repeated or in order (11111111, 12345678), not a well-known one, not the user name.\n' + problem); process.exit(1); }
 await migrate();
-const u = username.trim().toLowerCase();
 await pool.query(
   `INSERT INTO users (username, name, role, pass_hash) VALUES ($1,$2,$3,$4)
    ON CONFLICT (username) DO UPDATE SET name = EXCLUDED.name, role = EXCLUDED.role, pass_hash = EXCLUDED.pass_hash, active = true`,

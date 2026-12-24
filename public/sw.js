@@ -1,6 +1,6 @@
 // Lets the site install as an app. Pages always come fresh from the server;
 // only when there is no connection at all, a short offline page is shown.
-const CACHE = 'inventory-offline-v1';
+const CACHE = 'inventory-offline-v2';
 const OFFLINE = '/offline.html';
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.add(new Request(OFFLINE, { cache: 'reload' }))));

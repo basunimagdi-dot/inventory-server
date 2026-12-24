@@ -10,7 +10,7 @@ import { pool, migrate } from './lib/db.js';
 import { COLLECTIONS, ROLES, ROLE_NAMES, PREVIEW_REFUSAL, HIDDEN_FIELDS, canRead, canReadCollection, writeRefusal, redact, protectHidden, orgsOf, mayUpload, mayReadPhotos } from './lib/rules.js';
 import {
   COOKIE, cookieOptions, createSession, endSession, userFromRequest, ensureFirstAdmin,
-  hashPassword, checkPassword, passwordProblem, loginBlocked, loginFailed, loginOk,
+  hashPassword, checkPassword, checkLogin, passwordProblem, loginTry, loginOk, rememberDevice, passwordTry, passwordOk, cleanLogins,
 } from './lib/auth.js';
 import { readImages, sampleEnabled, IMAGE_LIMITS } from './lib/sample.js';
 import { stocktakeTemplate, templateColumns } from './lib/xlsx.js';
@@ -18,7 +18,10 @@ import { fillCodes } from './lib/codes.js';
 import { LOCK, inTx, logRow, newId, primeClock } from './lib/tx.js';
 import { OpError, runOp, settleOp } from './lib/ops.js';
 import { GW } from './lib/gw.js';
-import { BackupError, writeBackup, listSnapshots, snapshotPath, readSnapshot, parseBackup, checkBackup, runImport, startNightly, beforeUpgrade } from './lib/backup.js';
+import {
+  BackupError, PIECE, writeBackup, listSnapshots, snapshotPath, dataSize, freeSpace, openBackup, checkBackup, runImport,
+  startUpload, addPiece, dropUpload, uploadPath, saveStream, startNightly, beforeUpgrade,
+} from './lib/backup.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const pub = (f) => path.join(here, 'public', f);
@@ -50,8 +53,11 @@ const needUser = wrap(async (req, res, next) => {
 const needAdmin = wrap(async (req, res, next) => {
   if (!(await attachUser(req))) throw new HttpError(401, 'unauthenticated', 'سجّل دخول الأول.');
   if (req.user.realRole !== 'admin') throw new HttpError(403, 'forbidden', 'الصفحة دي للمدير بس.');
+  // In preview nothing is saved from this page either; moving from one preview to another is the only thing left.
+  if (req.method !== 'GET' && req.path !== '/api/preview') noPreview(req);
   next();
 });
+function noPreview(req) { if (req.user.previewing) throw new HttpError(403, 'permission_denied', PREVIEW_REFUSAL); }
 // Every state-changing API call must carry this header (blocks cross-site form posts).
 function needAppHeader(req, res, next) {
   if (req.method !== 'GET' && req.get('X-App') !== '1') return next(new HttpError(403, 'forbidden', 'طلب مش مسموح.'));
@@ -60,32 +66,44 @@ function needAppHeader(req, res, next) {
 app.use('/api', needAppHeader);
 
 // ---------- pages ----------
+// What a page may load and run: our own files only. The scripts written inside a page are allowed by their
+// fingerprint, so nothing that reaches the page as data can run. Styles may stay inside the page.
+function sendPage(res, html) {
+  const own = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map((m) => `'sha256-${crypto.createHash('sha256').update(m[1]).digest('base64')}'`);
+  res.set('Content-Security-Policy', ["default-src 'self'", `script-src 'self' ${own.join(' ')}`.trim(), "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com", "font-src 'self' https://fonts.gstatic.com",
+    "img-src 'self' data: blob:", "object-src 'none'", "base-uri 'none'", "form-action 'self'", "frame-ancestors 'none'"].join('; '));
+  res.type('html').send(html);
+}
+const page = (f) => fs.readFileSync(pub(f), 'utf8');
 function pageFor(user) {
-  const html = fs.readFileSync(pub('index.html'), 'utf8');
   const me = JSON.stringify({ username: user.username, name: user.name, role: user.role, roleName: ROLE_NAMES[user.role], realRole: user.realRole, previewing: user.previewing || null, orgs: orgsOf(user), scope: user.scope || {} })
     .replace(/</g, '\\u003c');
   const inject = `<link rel="manifest" href="/manifest.webmanifest">\n<link rel="icon" href="/icon-192.png">\n<link rel="apple-touch-icon" href="/icon-180.png">\n<meta name="apple-mobile-web-app-title" content="المخازن">\n<script>window.__ME=${me};</script>\n<script src="/shim.js"></script>\n`;
-  return html.replace('<title>', inject + '<title>');
+  return page('index.html').replace('<title>', () => inject + '<title>');
 }
 
 app.get('/', wrap(async (req, res) => {
   if (!(await attachUser(req))) return res.redirect('/login');
-  res.set('Cache-Control', 'no-store').type('html').send(pageFor(req.user));
+  await rememberDevice(req, res, req.user.username);
+  sendPage(res.set('Cache-Control', 'no-store'), pageFor(req.user));
 }));
 app.get('/login', wrap(async (req, res) => {
   if (await attachUser(req)) return res.redirect('/');
-  res.set('Cache-Control', 'no-store').sendFile(pub('login.html'));
+  sendPage(res.set('Cache-Control', 'no-store'), page('login.html'));
 }));
 app.get('/admin', wrap(async (req, res) => {
   if (!(await attachUser(req))) return res.redirect('/login');
   if (req.user.realRole !== 'admin') return res.redirect('/');
-  res.set('Cache-Control', 'no-store').sendFile(pub('admin.html'));
+  sendPage(res.set('Cache-Control', 'no-store'), page('admin.html'));
 }));
+// The barcode library is ours too, so labels don't depend on another site (licence next to it).
+app.get('/vendor/JsBarcode.all.min.js', (req, res) => res.set('Cache-Control', 'public, max-age=31536000, immutable').sendFile(pub('vendor/JsBarcode.all.min.js')));
 app.get('/shim.js', (req, res) => res.set('Cache-Control', 'no-cache').sendFile(pub('shim.js')));
 // Installing the site as an app (these must load without signing in).
 app.get('/manifest.webmanifest', (req, res) => res.type('application/manifest+json').set('Cache-Control', 'no-cache').sendFile(pub('manifest.webmanifest')));
 app.get('/sw.js', (req, res) => res.type('application/javascript').set('Cache-Control', 'no-cache').sendFile(pub('sw.js')));
-app.get('/offline.html', (req, res) => res.set('Cache-Control', 'no-cache').sendFile(pub('offline.html')));
+app.get('/invoice.js', (req, res) => res.type('application/javascript').set('Cache-Control', 'no-cache').sendFile(pub('invoice.js')));
+app.get('/offline.html', (req, res) => sendPage(res.set('Cache-Control', 'no-cache'), page('offline.html')));
 for (const f of ['icon-180.png', 'icon-192.png', 'icon-512.png', 'icon-maskable-512.png']) {
   app.get('/' + f, (req, res) => res.set('Cache-Control', 'public, max-age=86400').sendFile(pub(f)));
 }
@@ -96,17 +114,15 @@ app.get('/healthz', wrap(async (req, res) => { await pool.query('SELECT 1'); res
 app.post('/api/login', express.json({ limit: '10kb' }), wrap(async (req, res) => {
   const username = String(req.body?.username || '').trim().toLowerCase();
   const password = String(req.body?.password || '');
-  const key = req.ip + '|' + username;
-  if (loginBlocked(key)) throw new HttpError(429, 'too_many', 'محاولات كتير غلط. استنى ربع ساعة وجرّب تاني.');
+  const t = await loginTry(req, username);
+  if (t.wait) throw new HttpError(429, 'too_many', t.wait);
   const { rows } = await pool.query('SELECT id, pass_hash, active FROM users WHERE username = $1', [username]);
   const u = rows[0];
-  if (!u || !u.active || !(await checkPassword(password, u.pass_hash))) {
-    loginFailed(key);
-    throw new HttpError(401, 'bad_login', 'اسم المستخدم أو كلمة السر غلط.');
-  }
-  loginOk(key);
+  if (!(await checkLogin(password, u))) throw new HttpError(401, 'bad_login', 'اسم المستخدم أو كلمة السر غلط.');
+  res.cookie(COOKIE, await createSession(u.id), cookieOptions(req));
+  await loginOk(req, res, t);
   await logRow(pool, username, { op: 'login', label: 'دخول' });
-  res.cookie(COOKIE, await createSession(u.id), cookieOptions(req)).json({ ok: true });
+  res.json({ ok: true });
 }));
 app.post('/api/logout', wrap(async (req, res) => {
   const u = await attachUser(req);
@@ -118,10 +134,13 @@ app.get('/api/me', needUser, (req, res) => {
   res.json({ username, name, role, roleName: ROLE_NAMES[role], realRole, previewing: previewing || null, orgs: orgsOf(req.user), scope: scope || {} });
 });
 app.post('/api/me/password', needUser, express.json({ limit: '10kb' }), wrap(async (req, res) => {
+  noPreview(req);
   const { current, next: nw } = req.body || {};
+  if (!(await passwordTry(req.user.id))) throw new HttpError(429, 'too_many', 'محاولات كتير غلط. استنى ربع ساعة وجرّب تاني.');
   const { rows } = await pool.query('SELECT pass_hash FROM users WHERE id = $1', [req.user.id]);
   if (!(await checkPassword(String(current || ''), rows[0].pass_hash))) throw new HttpError(400, 'bad_password', 'كلمة السر الحالية غلط.');
-  const p = passwordProblem(nw);
+  await passwordOk(req.user.id);
+  const p = passwordProblem(nw, req.user.username) || (nw === current ? 'كلمة السر الجديدة هي نفس القديمة.' : null);
   if (p) throw new HttpError(400, 'weak_password', p);
   await pool.query('UPDATE users SET pass_hash = $1 WHERE id = $2', [await hashPassword(nw), req.user.id]);
   await pool.query('DELETE FROM sessions WHERE user_id = $1 AND token <> $2', [req.user.id, req.user.token]);
@@ -159,6 +178,7 @@ function stripDeletes(o) {
 // Live updates: every open page listens here and re-reads a collection when it changes.
 const listeners = new Set();
 function broadcast(collection) {
+  if (collection === 'warehouses') whOrgs = null;
   const msg = `data: ${JSON.stringify({ c: collection })}\n\n`;
   for (const res of listeners) res.write(msg);
 }
@@ -276,11 +296,24 @@ app.post('/api/assets', needUser, express.raw({ type: () => true, limit: '12mb' 
   await pool.query('INSERT INTO assets (id, mime, bytes, created_by) VALUES ($1,$2,$3,$4)', [id, mime, req.body, req.user.username]);
   res.json({ id });
 }));
+// A picture or file opens only for who may see a record it belongs to, or for who has just uploaded it.
+// Anything else gets the same answer as a file that isn't there.
+const FILE_OF = `SELECT collection AS c, id, data - 'lines' - 'moveIds' AS d FROM docs WHERE collection = 'items' AND data->>'photo' = $1 AND data->>'photo' <> ''
+  UNION ALL SELECT collection, id, jsonb_build_object('wh', data->'wh', 'org', data->'org') FROM docs WHERE collection = 'counts' AND data->'photos' ? $1
+  UNION ALL SELECT collection, id, jsonb_build_object('wh', data->'wh') FROM docs WHERE collection = 'inbox' AND data->'files' @> jsonb_build_array(jsonb_build_object('id', $1::text))`;
+let whOrgs = null; // kept until a warehouse changes: a page of items asks for hundreds of pictures at once
+async function mayOpen(user, id, a) {
+  if (user.role === 'admin' || (a.created_by === user.username && a.fresh)) return true;
+  const { rows } = await pool.query(FILE_OF, [id]);
+  const wo = rows.length ? await (whOrgs ||= warehouseOrgs().catch((e) => { whOrgs = null; throw e; })) : null;
+  return rows.some((r) => canRead(user, r.c, r.d, wo, r.id));
+}
 app.get('/_blob/:id', needUser, wrap(async (req, res) => {
   checkId(req.params.id);
-  const { rows } = await pool.query('SELECT mime, bytes FROM assets WHERE id = $1', [req.params.id]);
-  if (!rows[0]) throw new HttpError(404, 'not_found', 'الصورة مش موجودة.');
-  res.set('Cache-Control', 'private, max-age=31536000, immutable').type(rows[0].mime).send(rows[0].bytes);
+  const a = (await pool.query("SELECT mime, created_by, created_at > now() - interval '1 day' AS fresh FROM assets WHERE id = $1", [req.params.id])).rows[0];
+  if (!a || !(await mayOpen(req.user, req.params.id, a))) throw new HttpError(404, 'not_found', 'الصورة مش موجودة.');
+  const { rows } = await pool.query('SELECT bytes FROM assets WHERE id = $1', [req.params.id]);
+  res.set({ 'Cache-Control': 'private, max-age=31536000, immutable', 'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'" }).type(a.mime).send(rows[0].bytes);
 }));
 
 // ---------- reading handwritten stocktake photos ----------
@@ -329,6 +362,7 @@ setInterval(() => { const now = Date.now(); for (const [k, h] of hits) if (now -
 const CLEAN_LINK_FILES = `DELETE FROM assets a WHERE a.created_by LIKE 'link:%' AND a.created_at < now() - interval '1 day'
   AND NOT EXISTS (SELECT 1 FROM docs d WHERE d.collection = 'inbox' AND d.data->'files' @> jsonb_build_array(jsonb_build_object('id', a.id)))
   AND NOT EXISTS (SELECT 1 FROM docs c WHERE c.collection = 'counts' AND c.data->'photos' ? a.id)`;
+setInterval(() => cleanLogins().catch((e) => console.error('sign-in counts cleanup:', e.message)), 3600e3).unref();
 setInterval(() => pool.query(CLEAN_LINK_FILES).catch((e) => console.error('link files cleanup:', e.message)), 3600e3).unref();
 
 async function linkFor(req) {
@@ -344,7 +378,7 @@ async function orkimWarehouses() {
   return rows.filter((r) => (r.org || 'orki') === 'orki').sort((a, b) => (Number(a.ord) || 0) - (Number(b.ord) || 0));
 }
 
-app.get('/u/:token', (req, res) => res.set({ 'Cache-Control': 'no-cache', 'Referrer-Policy': 'no-referrer' }).sendFile(pub('upload.html')));
+app.get('/u/:token', (req, res) => sendPage(res.set({ 'Cache-Control': 'no-cache', 'Referrer-Policy': 'no-referrer' }), page('upload.html')));
 app.get('/api/u/:token', wrap(async (req, res) => {
   const l = await linkFor(req);
   const names = Object.fromEntries((await orkimWarehouses()).map((w) => [w.id, w.name]));
@@ -414,18 +448,23 @@ app.get('/api/links', needAdmin, wrap(async (req, res) => {
   res.json({ links: rows, warehouses: (await orkimWarehouses()).map((w) => ({ id: w.id, name: w.name })) });
 }));
 app.post('/api/links', needAdmin, express.json({ limit: '10kb' }), wrap(async (req, res) => {
-  if (req.user.previewing) throw new HttpError(403, 'permission_denied', PREVIEW_REFUSAL);
   const label = clean(req.body?.label, 60);
   if (!label) throw new HttpError(400, 'invalid_argument', 'اكتب اسم للينك، زي اسم أمين المخزن.');
   const whs = await linkWarehouses(req.body?.whs);
   if (!whs.length) throw new HttpError(400, 'invalid_argument', 'اختار مخزن واحد على الأقل.');
   const id = newId();
-  await pool.query('INSERT INTO upload_links (id, token, label, whs, created_by) VALUES ($1,$2,$3,$4,$5)', [id, newToken(), label, JSON.stringify(whs), req.user.username]);
-  await logRow(pool, req.user.username, { c: 'links', id, op: 'link', label: 'لينك رفع جديد: ' + label });
+  // One statement, one after the other: two presses at the same moment can't both find that there is no such link.
+  await inTx(async ({ client }) => {
+    if (!req.body?.again) {
+      const { rows } = await client.query('SELECT label, created_at FROM upload_links WHERE active AND lower(label) = lower($1) AND whs @> $2::jsonb AND whs <@ $2::jsonb LIMIT 1', [label, JSON.stringify(whs)]);
+      if (rows[0]) throw new HttpError(409, 'exists', 'فيه لينك شغال فعلاً باسم «' + rows[0].label + '» لنفس المخازن.');
+    }
+    await client.query('INSERT INTO upload_links (id, token, label, whs, created_by) VALUES ($1,$2,$3,$4,$5)', [id, newToken(), label, JSON.stringify(whs), req.user.username]);
+    await logRow(client, req.user.username, { c: 'links', id, op: 'link', label: 'لينك رفع جديد: ' + label });
+  });
   res.json({ id });
 }));
 app.post('/api/links/:id', needAdmin, express.json({ limit: '10kb' }), wrap(async (req, res) => {
-  if (req.user.previewing) throw new HttpError(403, 'permission_denied', PREVIEW_REFUSAL);
   checkId(req.params.id);
   const b = req.body || {}, sets = [], vals = [];
   if ('label' in b) { const v = clean(b.label, 60); if (!v) throw new HttpError(400, 'invalid_argument', 'اكتب اسم للينك.'); vals.push(v); sets.push(`label = $${vals.length}`); }
@@ -518,7 +557,7 @@ app.post('/api/users', needAdmin, express.json({ limit: '10kb' }), wrap(async (r
   if (!/^[a-z0-9._-]{3,32}$/.test(username)) throw new HttpError(400, 'invalid_argument', 'اسم المستخدم: من 3 لـ 32 حرف إنجليزي أو رقم.');
   if (!ROLES.includes(role)) throw new HttpError(400, 'invalid_argument', 'اختار الدور.');
   const scope = await cleanScope(role, req.body?.scope);
-  const p = passwordProblem(req.body?.password);
+  const p = passwordProblem(req.body?.password, username);
   if (p) throw new HttpError(400, 'weak_password', p);
   try {
     await pool.query('INSERT INTO users (username, name, role, scope, pass_hash) VALUES ($1,$2,$3,$4,$5)', [username, name, role, scope, await hashPassword(req.body.password)]);
@@ -538,7 +577,7 @@ app.post('/api/users/:id', needAdmin, express.json({ limit: '10kb' }), wrap(asyn
   if (!old) throw new HttpError(404, 'not_found', 'المستخدم مش موجود.');
   const did = [];
   if (password !== undefined) {
-    const p = passwordProblem(password);
+    const p = passwordProblem(password, old.username);
     if (p) throw new HttpError(400, 'weak_password', p);
     await pool.query('UPDATE users SET pass_hash = $1 WHERE id = $2', [await hashPassword(password), id]);
     await pool.query('DELETE FROM sessions WHERE user_id = $1', [id]);
@@ -560,40 +599,107 @@ app.post('/api/users/:id', needAdmin, express.json({ limit: '10kb' }), wrap(asyn
   res.json({ ok: true });
 }));
 // ---------- backups ----------
-const importBody = express.json({ limit: '200mb' });
 const asHttp = (fn) => wrap(async (req, res) => {
   try { await fn(req, res); } catch (e) { if (e instanceof BackupError) throw new HttpError(400, 'invalid_argument', e.message); throw e; }
 });
-const noPreview = (req) => { if (req.user.previewing) throw new HttpError(403, 'permission_denied', PREVIEW_REFUSAL); };
-const logOp = (req, op) => logRow(pool, req.user.username, { op, label: 'تنزيل نسخة احتياطية' });
+// A download runs outside the page, so the page can't see it fail. It first asks for a number, and then asks
+// how the download with that number is going.
+const downloads = new Map();
+app.post('/api/export/start', needAdmin, express.json({ limit: '10kb' }), asHttp(async (req, res) => {
+  const { only, name } = req.body || {};
+  if (name) snapshotPath(name);
+  const z = await dataSize(), t = newId();
+  for (const [k, d] of downloads) if (Date.now() - d.at > 86400e3) downloads.delete(k);
+  downloads.set(t, { user: req.user.id, at: Date.now(), state: 'waiting' });
+  res.json({ t, size: name ? listSnapshots().find((x) => x.name === name)?.size : z.data + (only === 'data' ? 0 : z.pictures * 4 / 3) });
+}));
+app.get('/api/export/state/:t', needAdmin, wrap(async (req, res) => {
+  const d = downloads.get(req.params.t);
+  if (!d || d.user !== req.user.id) throw new HttpError(404, 'gone', 'السيرفر اتعمله إعادة تشغيل والنسخة بتنزل. نزّلها تاني.');
+  res.set('Cache-Control', 'no-store').json({ state: d.state, sent: d.sock ? d.sock.bytesWritten - d.from : d.sent || 0 });
+}));
+// Follows one download to its end, and logs it only when all of it was sent.
+function follow(req, res, op, label) {
+  const d = downloads.get(String(req.query.t || '')) || {};
+  Object.assign(d, { state: 'running', sock: res.socket, from: res.socket.bytesWritten });
+  res.on('close', () => {
+    const ok = res.writableFinished && res.statusCode < 400;
+    Object.assign(d, { state: ok ? 'done' : 'failed', sent: d.sock.bytesWritten - d.from, sock: null });
+    if (ok) logRow(pool, req.user.username, { op, label }).catch((e) => console.error('log:', e.message));
+  });
+}
 app.get('/api/export', needAdmin, asHttp(async (req, res) => {
   noPreview(req);
-  res.set({ 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', 'Content-Disposition': `attachment; filename="inventory-backup-${new Date().toISOString().slice(0, 10)}.json"` });
-  try { await writeBackup(res); res.end(); await logOp(req, 'export'); } catch (e) { if (!res.headersSent) throw e; console.error('export:', e.message); res.destroy(); }
+  const data = req.query.only === 'data';
+  follow(req, res, data ? 'export-data' : 'export', data ? 'تنزيل البيانات من غير الصور' : 'تنزيل نسخة احتياطية');
+  await pool.query('SELECT 1'); // a database that is down is said now, not in the middle of the file
+  res.set({ 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', 'Content-Disposition': `attachment; filename="inventory-${data ? 'data' : 'backup'}-${new Date().toISOString().slice(0, 10)}.json"` });
+  try { await writeBackup(res, { pictures: !data }); res.end(); } catch (e) { if (!res.headersSent) throw e; console.error('export:', e.message); res.destroy(); }
 }));
-// The automatic copies kept on the server, and when the owner last downloaded one.
+// The automatic copies kept on the server, how big everything is, and when the owner last downloaded one.
 app.get('/api/backups', needAdmin, asHttp(async (req, res) => {
-  const { rows } = await pool.query("SELECT max(at) AS at FROM audit WHERE op = 'export'");
-  res.set('Cache-Control', 'no-store').json({ list: listSnapshots(), lastDownload: rows[0].at });
+  const { rows } = await pool.query("SELECT max(at) FILTER (WHERE op = 'export') AS at, max(at) FILTER (WHERE op = 'export-data') AS data FROM audit WHERE op IN ('export', 'export-data')");
+  res.set('Cache-Control', 'no-store').json({ list: listSnapshots(), lastDownload: rows[0].at, lastData: rows[0].data, ...(req.query.sizes ? { size: await dataSize(), free: freeSpace() } : {}) });
 }));
 app.get('/api/backups/:name', needAdmin, asHttp(async (req, res) => {
   noPreview(req);
+  follow(req, res, 'export', 'تنزيل نسخة احتياطية');
   const p = snapshotPath(req.params.name);
-  await logOp(req, 'export');
   res.set('Cache-Control', 'no-store').download(p, req.params.name);
 }));
-// check = say what would happen; without it the import runs, after saving a copy of the current data.
-async function importRoute(req, res, raw, mode) {
-  noPreview(req);
-  const b = parseBackup(raw);
-  if (req.query.check) return res.json(await checkBackup(b));
-  const { missingFiles } = await checkBackup(b);
-  const { counts, saved } = await runImport(b, mode, req.user.username);
-  for (const c of COLLECTIONS) broadcast(c);
-  res.json({ ok: true, counts, saved, missingFiles });
+
+// Reading and importing a big file can take longer than a phone or nginx keeps a request open: the page starts
+// the work and asks how far it got. A phone that sleeps in the middle finds the answer when it wakes up.
+// The page names the work (?job=), so the same request sent again after a lost reply joins it and doesn't start it twice.
+const jobs = new Map();
+function startJob(req, fn) {
+  const id = String(req.query.job); checkId(id);
+  for (const [k, j] of jobs) if (j.end && Date.now() - j.end > 3600e3) jobs.delete(k);
+  if (jobs.has(id)) return { ok: true };
+  const j = { user: req.user.id };
+  jobs.set(id, j);
+  Promise.resolve((step, n, of) => Object.assign(j, { step, n, of })).then(fn).then((r) => { j.result = r; }, (e) => { j.error = e; }).finally(() => { j.end = Date.now(); });
+  return { ok: true };
 }
-app.post('/api/import', needAdmin, importBody, asHttp((req, res) => importRoute(req, res, req.body, String(req.query.mode || 'missing'))));
-app.post('/api/backups/:name/restore', needAdmin, asHttp((req, res) => importRoute(req, res, readSnapshot(req.params.name), 'replace')));
+app.get('/api/import/job/:id', needAdmin, asHttp(async (req, res) => {
+  const j = jobs.get(req.params.id);
+  if (!j || j.user !== req.user.id) throw new HttpError(410, 'gone', 'السيرفر اتعمله إعادة تشغيل في النص. بص في سجل التعديلات: لو مفيش سطر «استيراد بيانات» يبقى محصلش أي تغيير، وجرّب تاني.');
+  if (j.error) throw j.error;
+  res.set('Cache-Control', 'no-store').json(j.end ? { done: true, result: j.result } : { step: j.step, n: j.n, of: j.of });
+}));
+// check = say what would happen; without it the import runs, after saving a copy of the current data.
+async function bring(req, file, mode, step) {
+  step?.('بيراجع الملف');
+  const b = await openBackup(file);
+  try {
+    const c = await checkBackup(b);
+    if (req.query.check) return c;
+    const { counts, saved } = await runImport(b, mode, req.user.username, step);
+    for (const k of COLLECTIONS) broadcast(k);
+    return { ok: true, counts, saved, missingFiles: c.missingFiles };
+  } finally { await b.close(); }
+}
+// A file from the owner's device: start, then the pieces, then check, then import. It is removed after the import and after any error.
+app.post('/api/import/file', needAdmin, express.json({ limit: '10kb' }), asHttp(async (req, res) => res.json({ id: startUpload(req.user.id, req.body?.size) })));
+app.post('/api/import/file/:id', needAdmin, express.raw({ type: () => true, limit: PIECE }), asHttp(async (req, res) => {
+  res.json({ size: await addPiece(req.user.id, req.params.id, Number(req.query.at), req.body) });
+}));
+app.post('/api/import/file/:id/drop', needAdmin, (req, res) => { dropUpload(req.user.id, req.params.id); res.json({ ok: true }); });
+app.post('/api/import/file/:id/run', needAdmin, asHttp(async (req, res) => {
+  const drop = () => dropUpload(req.user.id, req.params.id);
+  res.json(startJob(req, async (step) => {
+    try { const r = await bring(req, uploadPath(req.user.id, req.params.id), String(req.query.mode || 'missing'), step); if (!req.query.check) drop(); return r; } catch (e) { drop(); throw e; }
+  }));
+}));
+// The whole file in one request, as pages opened before pieces existed still send it.
+app.post('/api/import', needAdmin, asHttp(async (req, res) => {
+  const id = await saveStream(req.user.id, req);
+  try { res.json(await bring(req, uploadPath(req.user.id, id), String(req.query.mode || 'missing'))); } finally { dropUpload(req.user.id, id); }
+}));
+app.post('/api/backups/:name/restore', needAdmin, asHttp(async (req, res) => {
+  const p = snapshotPath(req.params.name);
+  res.json(req.query.job ? startJob(req, (step) => bring(req, p, 'replace', step)) : await bring(req, p, 'replace'));
+}));
 
 // ---------- the log: who changed what, and when (general manager only) ----------
 app.get('/api/log', needAdmin, wrap(async (req, res) => {

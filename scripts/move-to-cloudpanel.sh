@@ -43,6 +43,9 @@ echo "The app will listen inside the server on port $PORT."
 mkdir -p "$NEW_APP"
 
 say "2/5 Copying the app into the site"
+# The automatic update waits until the move is finished.
+mkdir -p /var/lib/inventory-update; exec 9>/var/lib/inventory-update/lock
+flock -w 900 9 || fail "An update is still running. Try again in a few minutes. Nothing changed."
 # Anything CloudPanel put in the new folder is kept aside, not deleted.
 if [ -n "$(ls -A "$NEW_APP" 2>/dev/null)" ] && [ ! -d "$NEW_APP/.git" ]; then
   mkdir -p "$NEW_HOME/cloudpanel-default-files" && find "$NEW_APP" -mindepth 1 -maxdepth 1 -exec mv -t "$NEW_HOME/cloudpanel-default-files" {} +
@@ -61,10 +64,10 @@ write_conf "$SITE_USER" "$NEW_APP" "$NEW_ENV"
 if [ -z "${TEST_MODE:-}" ]; then
   sed -i -e "s#^User=.*#User=$SITE_USER#" -e "s#^WorkingDirectory=.*#WorkingDirectory=$NEW_APP#" \
          -e "s#^ExecStart=.*#ExecStart=$NODE_DIR/bin/node --env-file=$NEW_ENV server.js#" "$UNIT"
-  systemctl daemon-reload && systemctl restart inventory
+  systemctl daemon-reload && systemctl restart inventory 9>&-
 else
   pkill -u "$OLD_USER" -f server.js || true; sleep 1
-  runuser -u "$SITE_USER" -- bash -c "cd '$NEW_APP' && nohup '$NODE_DIR/bin/node' --env-file='$NEW_ENV' server.js > '$NEW_HOME/app.log' 2>&1 < /dev/null &"
+  runuser -u "$SITE_USER" -- bash -c "cd '$NEW_APP' && nohup '$NODE_DIR/bin/node' --env-file='$NEW_ENV' server.js > '$NEW_HOME/app.log' 2>&1 < /dev/null &" 9>&-
 fi
 ok=""; for i in $(seq 1 30); do curl -fsS "http://127.0.0.1:$PORT/healthz" >/dev/null 2>&1 && { ok=1; break; }; sleep 1; done
 # Point the https://IP:8444 address at the new port.
@@ -77,32 +80,23 @@ fi
 if [ -z "$ok" ]; then
   echo "Something did not work in the new folder. Going back to the old one."
   write_conf "$OLD_USER" "$OLD_APP" "$OLD_ENV"
-  if [ -z "${TEST_MODE:-}" ]; then cp /root/inventory.service.before-move "$UNIT"; systemctl daemon-reload; systemctl restart inventory; fi
+  if [ -z "${TEST_MODE:-}" ]; then cp /root/inventory.service.before-move "$UNIT"; systemctl daemon-reload; systemctl restart inventory 9>&-; fi
   fail "Move cancelled. The app runs as before. See: journalctl -u inventory -n 50 --no-pager"
 fi
 
 say "4/5 Automatic updates from GitHub"
-cat > /usr/local/bin/inventory-update <<'UPD'
-#!/usr/bin/env bash
-# Pulls the newest version from GitHub and restarts the app when something changed.
-set -euo pipefail
-APP_USER=inventory; APP=/opt/inventory/app; NODE_DIR=/opt/node22; BRANCH=main
-[ -f /etc/inventory.conf ] && . /etc/inventory.conf
-g() { runuser -u "$APP_USER" -- git -C "$APP" "$@"; }
-g fetch -q origin "$BRANCH"
-OLD=$(g rev-parse HEAD); NEW=$(g rev-parse "origin/$BRANCH")
-[ "$OLD" = "$NEW" ] && exit 0
-LOCK=$(g diff --name-only "$OLD" "$NEW" -- package-lock.json)
-g reset -q --hard "$NEW"
-[ -n "$LOCK" ] && runuser -u "$APP_USER" -- bash -c "cd '$APP' && PATH='$NODE_DIR/bin':\$PATH npm ci --omit=dev --no-audit --no-fund --loglevel=error"
-systemctl restart inventory 2>/dev/null || true
-echo "Updated ${OLD:0:7} -> ${NEW:0:7}"
-UPD
-chmod 755 /usr/local/bin/inventory-update
+install -m 755 "$NEW_APP/scripts/inventory-update.sh" /usr/local/bin/inventory-update
+exec 9>&-; /usr/local/bin/inventory-update --adopt || true
 /usr/local/bin/inventory-update >/dev/null && echo "Updates from GitHub work from the new folder."
 
 say "5/5 Cleaning up the old copy"
-rm -rf /opt/inventory
+# The server's own backup copies go with the app; if they can't be moved, the old folder stays.
+OLD_BK=/opt/inventory/inventory-backups; NEW_BK="$(dirname "$NEW_APP")/inventory-backups"
+if [ -d "$OLD_BK" ]; then
+  mkdir -p "$NEW_BK" && cp -an "$OLD_BK/." "$NEW_BK/" && chown -R "$SITE_USER:$SITE_USER" "$NEW_BK" && chmod 700 "$NEW_BK" ||
+    { echo "Could not move the backup copies, so the old folder /opt/inventory was kept."; OLD_KEEP=1; }
+fi
+[ -n "${OLD_KEEP:-}" ] || rm -rf /opt/inventory
 userdel "$OLD_USER" 2>/dev/null || true
 if [ -z "${TEST_MODE:-}" ] && clpctl site:delete --domainName=159.65.127.117.sslip.io --force >/dev/null 2>&1; then
   echo "Removed the unused CloudPanel site 159.65.127.117.sslip.io."
