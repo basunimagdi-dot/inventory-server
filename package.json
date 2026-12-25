@@ -14,7 +14,10 @@
   },
   "dependencies": {
     "@anthropic-ai/sdk": "1.22.0",
+    "@tesseract.js-data/ara": "1.0.0",
+    "@tesseract.js-data/eng": "1.0.0",
     "express": "5.3.0",
-    "pg": "8.23.1"
+    "pg": "8.23.1",
+    "tesseract.js": "7.0.0"
   }
 }

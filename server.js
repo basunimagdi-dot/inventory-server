@@ -7,7 +7,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { pool, migrate } from './lib/db.js';
-import { migrateFin, upload as finUpload, review as finReview, finOp } from './lib/fin/store.js';
+import { migrateFin, upload as finUpload, uploadPhotos as finPhotos, review as finReview, finOp } from './lib/fin/store.js';
+import { photosOf } from './lib/fin/photo.js';
 import { state as finState, view as finView, lines as finLines, wording as finWording, isDay } from './lib/fin/calc.js';
 import { grow as finGrow, profit as finProfit } from './lib/fin/more.js';
 import { COLLECTIONS, ROLES, ROLE_NAMES, PREVIEW_REFUSAL, HIDDEN_FIELDS, canRead, canReadCollection, writeRefusal, redact, protectHidden, ORGS, orgsOf, orgOf, keeperWarehouses, isOwner, notYours, roleName, mayFinance, mayUpload, mayReadPhotos } from './lib/rules.js';
@@ -328,6 +329,12 @@ app.get('/api/finance/grow', wrap(async (req, res) => noStore(res).json(await fi
 app.get('/api/finance/profit', wrap(async (req, res) => noStore(res).json(await finProfit(days2(req.query)))));
 app.get('/api/finance/lines', wrap(async (req, res) => noStore(res).json(await finLines(days2(req.query)))));
 app.post('/api/finance/upload', express.raw({ type: () => true, limit: '20mb' }), wrap(async (req, res) => res.json(await finUpload(req.user, req.body, req.query.name))));
+// photos, one after the other in the body; sizes: how many bytes each one is
+app.post('/api/finance/photos', express.raw({ type: () => true, limit: '20mb' }), wrap(async (req, res) => { const sizes = String(req.query.sizes || '').split(',').map(Number); if (sizes.length > 20 || sizes.some((n) => !Number.isSafeInteger(n) || n < 1)) throw new HttpError(400, 'invalid_argument', 'الصور ماوصلتش كاملة. جرّب تاني.'); res.json(await finPhotos(req.user, req.body, sizes, req.query.name)); }));
+app.get('/api/finance/photo/:id/:n', wrap(async (req, res) => {
+  const f = (await pool.query('SELECT f.bytes FROM fin_batches b JOIN fin_files f ON f.id = b.file_id WHERE b.id = $1', [req.params.id])).rows[0], p = f && photosOf(f.bytes)[Number(req.params.n)]; if (!p) throw new HttpError(404, 'not_found', 'الصورة مش موجودة.');
+  noStore(res).set({ 'Content-Type': 'image/jpeg', 'Content-Security-Policy': "default-src 'none'; frame-ancestors 'none'" }).send(p);
+}));
 app.get('/api/finance/review', wrap(async (req, res) => { const ids = String(req.query.ids || '').split(',').filter((x) => /^[a-z0-9]{10,40}$/.test(x)).slice(0, 40); noStore(res).json(ids.length ? await finReview(pool, ids) : []); }));
 app.get('/api/finance/file/:id', wrap(async (req, res) => {
   const f = (await pool.query('SELECT f.name, f.bytes FROM fin_batches b JOIN fin_files f ON f.id = b.file_id WHERE b.id = $1', [req.params.id])).rows[0];
@@ -335,7 +342,7 @@ app.get('/api/finance/file/:id', wrap(async (req, res) => {
   noStore(res).set({ 'Content-Type': f.bytes.subarray(0, 2).toString() === 'PK' ? 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' : 'application/pdf', 'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'", 'Content-Disposition': `inline; filename*=UTF-8''${encodeURIComponent(f.name)}` }).send(f.bytes);
 }));
 app.post('/api/finance/words', express.json({ limit: '1kb' }), wrap(async (req, res) => noStore(res).json(await finWording(req.user, days2(req.body || {})))));
-app.post('/api/finance/op', express.json({ limit: '50kb' }), wrap(async (req, res) => res.json(await finOp(req.user, req.body || {}))));
+app.post('/api/finance/op', express.json({ limit: '200kb' }), wrap(async (req, res) => res.json(await finOp(req.user, req.body || {}))));
 
 // The app's actions: checked, calculated and saved here in one step (lib/ops.js).
 app.post('/api/op', needUser, express.json({ limit: '5mb' }), wrap(async (req, res) => {

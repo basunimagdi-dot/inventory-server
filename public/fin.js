@@ -50,8 +50,11 @@
 .fseg{display:inline-flex;flex-wrap:wrap;gap:4px;background:var(--soft);border-radius:10px;padding:3px}.fseg button{border:0;background:none;color:var(--mut);min-height:38px;padding:4px 14px;border-radius:8px;font-weight:600}.fseg button[aria-pressed=true]{background:var(--card);color:var(--ink);box-shadow:var(--sh)}
 .fline svg{display:block;width:100%;height:auto;overflow:visible}.fline text{fill:var(--mut);font-size:12.5px;font-family:inherit}.ftip{position:fixed;z-index:99;background:light-dark(#2b2430,#f3eef2);color:light-dark(#fff,#241d24);border-radius:8px;padding:7px 11px;font-size:13px;line-height:1.6;white-space:pre-line;pointer-events:none;max-width:240px}
 .fcard>details>summary{cursor:pointer;color:var(--a);font-weight:600;padding:8px 0}.fscr{overflow-x:auto}.fco td:not(:first-child),.fco th:not(:first-child){white-space:nowrap}.fin input[data-num]{width:90px}.fhr{border:0;border-top:1px solid var(--line);margin:12px 0}
-@media(max-width:900px){.fk{grid-template-columns:1fr 1fr}.fk>:first-child{grid-column:1/-1}}
-@media(max-width:760px){.fk b{font-size:20px}.fk>*{padding:11px 12px}.fduo{grid-template-columns:1fr}.fg{grid-template-columns:96px 1fr}.fdv{--L:92px}.fcard{padding:14px 12px}
+.fpho{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,6fr);gap:16px;margin:10px 0}.fpic{max-height:78vh;overflow:auto;border:1px solid var(--line);border-radius:10px;background:var(--soft);position:sticky;top:8px;align-self:start}.fpic img{display:block;width:100%;height:auto}
+.fln{display:grid;grid-template-columns:minmax(0,1fr) 124px 40px 40px;gap:6px;padding:4px;border-radius:10px;margin-bottom:2px}.fln.am{background:var(--amb)}.fln input,.fday input{min-height:42px;width:100%}.fln button{padding:0;min-height:42px}.fmon{font-variant-numeric:tabular-nums;text-align:left}.fin input.bad{border-color:var(--r);color:var(--r)}
+.fday{display:grid;grid-template-columns:auto minmax(0,190px);gap:10px;align-items:center;margin:8px 0;font-weight:600}.fchk{display:flex;gap:8px;align-items:center;margin:8px 0;min-height:32px}.fchk input{width:20px;height:20px;min-height:0;flex:none}
+@media(max-width:900px){.fpho{grid-template-columns:minmax(0,1fr)}.fpic{max-height:46vh;position:static}.fk{grid-template-columns:1fr 1fr}.fk>:first-child{grid-column:1/-1}}
+@media(max-width:760px){.fln{grid-template-columns:minmax(0,1fr) 40px 40px}.fln [data-pe=name]{grid-column:1/-1}.fln{border-bottom:1px solid var(--line);border-radius:0;padding:8px 4px}.fk b{font-size:20px}.fk>*{padding:11px 12px}.fduo{grid-template-columns:1fr}.fg{grid-template-columns:96px 1fr}.fdv{--L:92px}.fcard{padding:14px 12px}
 .ftb.fstk thead{display:none}.ftb.fstk tr{display:grid;grid-template-columns:1fr 1fr;gap:4px 14px;padding:12px 0;border-bottom:1px solid var(--line)}.ftb.f3.fstk tr{grid-template-columns:1fr 1fr 1fr;gap:4px 10px}.ftb.fstk td.fno{display:none}.ftabs button{padding:0 9px;font-size:14.5px}.ftb.fstk tr:last-child{border:0}.ftb.fstk td{border:0;padding:0}.ftb.fstk td:first-child{grid-column:1/-1;font-size:15px}.ftb.fstk td[data-l]::before{content:attr(data-l);display:block;color:var(--mut);font-size:13px;font-weight:400}}`;
 
   // ---------- talking to the server ----------
@@ -62,7 +65,7 @@
     let r; try { r = await fetch(url, { method: body === undefined ? 'GET' : 'POST', headers: head, body: body === undefined ? undefined : type ? body : JSON.stringify(body), cache: 'no-store' }); } catch { throw new Error('net'); }
     if (r.status === 401) { location.href = '/login'; throw new Said('سجّل دخول الأول.'); }
     let j = null; try { j = await r.json(); } catch { /* a page of the web server, not ours */ }
-    if (!r.ok) { if (r.status >= 500 && !j?.message) throw new Error('net'); throw new Said(j?.message || (r.status === 413 ? 'الملف كبير قوي.' : 'حصلت مشكلة. جرّب تاني.')); }
+    if (!r.ok) { if (r.status >= 500 && !j?.message) throw new Error('net'); throw Object.assign(new Said(j?.message || (r.status === 413 ? 'الملف كبير قوي.' : 'حصلت مشكلة. جرّب تاني.')), { status: r.status }); }
     if (!j) throw new Error('net');
     return j;
   }
@@ -269,28 +272,58 @@
 
   // ---------- uploading ----------
   let sending = [];
+  // A photo of the suppliers' balances: what was read from it, in a table the owner corrects beside the photo. ED: what he typed and
+  // didn't save yet, by draft, so drawing the screen again doesn't lose it.
+  const ED = new Map(), lat = (v) => String(v ?? '').replace(/[٠-٩]/g, (d) => '٠١٢٣٤٥٦٧٨٩'.indexOf(d)).replace(/٫/g, '.').replace(/[٬،]/g, ',').replace(/[−–—]/g, '-');
+  const pias = (v) => { const t = lat(v).replace(/[\s,]/g, ''); if (!t) return null; if (!/^-?\d*\.?\d{0,2}$/.test(t) || !/\d/.test(t)) return NaN; return Math.round(Number(t) * 100) || 0; }, shown = (p) => (p == null ? '' : F(p / 100));
+  const ed = (r) => { const h = r.reports[0]; if (!ED.has(r.id)) ED.set(r.id, { rows: h.photo.rows.map((x) => ({ name: x.name, v: shown(x.v), sure: x.sure })), asOf: h.asOf || '', total: shown(h.photo.total), noTotal: h.photo.noTotal, dirty: false }); return ED.get(r.id); };
+  const adds = (e) => { const vs = e.rows.map((x) => pias(x.v)), sum = vs.reduce((n, v) => n + (v || 0), 0), t = pias(e.total); return `مجموع ${count(e.rows.length, 'سطر واحد', 'سطرين', 'سطور', 'سطر')}: <b>${N(sum / 100)}</b> ${vs.some(Number.isNaN) || Number.isNaN(t) ? '<span class="ftag r">فيه رقم مش مظبوط</span>' : t == null ? '' : t === sum ? '<span class="ftag ok">✓ زي الإجمالي</span>' : `<span class="ftag r">✗ الفرق ${N(Math.abs(t - sum) / 100)}</span>`}`; };
+  function photoBox(r) {
+    const e = ed(r), h = r.reports[0], look = e.rows.filter((x) => !x.sure).length;
+    return `<div class="fpho" data-ph="${r.id}"><div class="fpic">${Array.from({ length: h.last }, (_, i) => `<a href="/api/finance/photo/${r.id}/${i}" target="_blank" rel="noopener"><img src="/api/finance/photo/${r.id}/${i}" alt="الصورة ${i + 1}" loading="lazy"></a>`).join('')}</div><div>
+      <p>${e.rows.length ? 'قارن الجدول بالصورة وصلّح أي غلطة.' + (look ? ' السطور <span class="ftag am">الصفرا</span> القراية فيها مش أكيدة.' : '') : 'مااتقراش ولا سطر. لو الصورة بخط الإيد، اكتب السطور هنا من الصورة.'}</p>
+      <label class="fday">تاريخ الأرصدة <input type="date" data-pe="asOf" value="${esc(e.asOf)}"></label>
+      <div class="fgrid">${e.rows.map((x, i) => `<div class="fln${x.sure ? '' : ' am'}"><input type="text" data-pe="name" data-i="${i}" maxlength="150" value="${esc(x.name)}" aria-label="اسم المورد، سطر ${i + 1}" placeholder="اسم المورد"><input type="text" class="fmon" inputmode="decimal" dir="ltr" data-pe="v" data-i="${i}" value="${esc(x.v)}" aria-label="الرصيد، سطر ${i + 1}" placeholder="الرصيد" autocomplete="off"><button data-psign="${i}" aria-label="موجب أو سالب، سطر ${i + 1}">±</button><button data-pdel="${i}" aria-label="امسح سطر ${i + 1}">✕</button></div>`).join('')}</div>
+      <div class="fbtns"><button data-padd>+ سطر</button></div>
+      <label class="fday">الإجمالي المكتوب في الصورة <input type="text" class="fmon" inputmode="decimal" dir="ltr" data-pe="total" value="${esc(e.total)}" autocomplete="off"${e.noTotal ? ' disabled' : ''}></label><label class="fchk"><input type="checkbox" data-pe="noTotal"${e.noTotal ? ' checked' : ''}> الصورة مفيهاش إجمالي</label>
+      <p data-adds role="status">${adds(e)}</p><div class="fbtns"><button class="fbig" data-psave="${r.id}">راجعت الجدول، احفظ</button></div></div></div>`;
+  }
+  const savePhoto = (id) => { const e = ED.get(id), rows = e.rows.map((x) => ({ name: x.name.trim(), v: pias(x.v) })), total = e.noTotal ? null : pias(e.total); if ([total, ...rows.map((x) => x.v)].some(Number.isNaN)) throw new Said('فيه رقم مش مظبوط في الجدول. راجعه.'); return act('photo', { id, asOf: e.asOf || null, rows, total, noTotal: e.noTotal }).then(() => ED.delete(id)); };
+  const isPic = (f) => /^image\//.test(f.type) || /\.(jpe?g|png|webp|heic|heif|bmp|gif)$/i.test(f.name);
+  // upright, on white, and big enough for the letters to be read: a small screenshot is made larger, a large photo smaller
+  async function jpeg(f) {
+    let im; try { im = await createImageBitmap(f, { imageOrientation: 'from-image' }); } catch { throw new Said('الصورة دي مابتفتحش هنا. خد لها سكرين شوت وارفعه.'); }
+    const big = Math.max(im.width, im.height), k = big > 2600 ? 2600 / big : Math.max(1, Math.min(3, 1700 / im.width, 2600 / big)), c = document.createElement('canvas'); c.width = Math.max(1, Math.round(im.width * k)); c.height = Math.max(1, Math.round(im.height * k));
+    const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.imageSmoothingQuality = 'high'; g.drawImage(im, 0, 0, c.width, c.height); im.close?.();
+    const b = await new Promise((ok) => c.toBlob(ok, 'image/jpeg', 0.9)); if (!b) throw new Said('الصورة دي مابتفتحش هنا. خد لها سكرين شوت وارفعه.'); return b;
+  }
   function up() {
-    const stop = R.some((r) => r.stop.length), ask = R.some((r) => r.ask.some((a) => !a.choice)), done = S.files.filter((f) => f.state !== 'draft');
+    const stop = R.some((r) => r.stop.length), pic = R.some((r) => r.reports[0].photo && (r.stop.length || ED.get(r.id)?.dirty)), ask = R.some((r) => r.ask.some((a) => !a.choice)), done = S.files.filter((f) => f.state !== 'draft');
     const kinds = (r) => [...r.reports.reduce((m, x, i) => m.set(x.kind + (x.st || ''), [...(m.get(x.kind + (x.st || '')) || []), { ...x, i }]), new Map())];
-    const line = (r) => kinds(r).map(([k, rs]) => { const bad = rs.some((x) => x.errors.length), when = [...new Set(rs.map((x) => (x.from ? span(x) : D(x.asOf, true))))].join('، '); return row([`${STN[rs[0].st] || KIND[rs[0].kind] || 'تقرير مش معروف'}<small>${esc(when)}${rs.length > 1 ? ' · ' + count(rs.length, 'تقرير', 'تقريرين', 'تقارير', 'تقرير') : ''}</small>`, ['السطور', N(rs.reduce((n, x) => n + x.lines, 0))], ['الإجمالي', N(rs.reduce((n, x) => n + x.total, 0))], ['المراجعة', bad ? '<span class="ftag r">✗ مش راكب</span>' : '<span class="ftag ok">✓ مطابق للتقرير</span>']]); }).join('');
+    const line = (r) => kinds(r).map(([k, rs]) => { const bad = rs.some((x) => x.errors.length), pic = rs[0].photo, when = [...new Set(rs.map((x) => (x.from ? span(x) : D(x.asOf, true) || 'من غير تاريخ')))].join('، '); return row([`${STN[rs[0].st] || KIND[rs[0].kind] || 'تقرير مش معروف'}<small>${esc(when)}${rs.length > 1 ? ' · ' + count(rs.length, 'تقرير', 'تقريرين', 'تقارير', 'تقرير') : ''}</small>`, ['السطور', N(rs.reduce((n, x) => n + x.lines, 0))], ['الإجمالي', N(rs.reduce((n, x) => n + x.total, 0))], ['المراجعة', pic && r.stop.length ? '<span class="ftag am">! محتاج مراجعتك</span>' : pic?.noTotal ? '<span class="ftag">من غير إجمالي</span>' : bad ? '<span class="ftag r">✗ مش راكب</span>' : '<span class="ftag ok">✓ مطابق للتقرير</span>']]); }).join('');
     const note = (n) => `<p><span class="ftag am">! للعلم</span> ${esc(n.msg)}${n.rows?.length ? `<br><small class="fsub">${n.rows.map((x) => `${x.no ? 'رقم ' + esc(x.no) + ' · ' : ''}${D(x.date)} · ${esc(x.customer)} · ${F(x.amount)}`).join('<br>')}</small>` : ''}</p>`;
     const q = (r, a) => { if (a.q) return `<div class="fodd"><p><span class="ftag r">محتاج إجابتك</span> ${esc(a.q)}</p><div class="fbtns"><button data-choice="new" data-b="${r.id}" data-k="${esc(a.key)}" aria-pressed="${a.choice === 'new'}">${esc(a.yes)}</button></div><p class="fsub">لو لأ، امسح الملف ده.</p></div>`; const w = a.type === 'Payment' ? 'إيصال' : a.type === 'Credit Memo' ? 'مرتجع' : 'فاتورة', b = (c, t) => `<button data-choice="${c}" data-b="${r.id}" data-k="${esc(a.key)}" aria-pressed="${a.choice === c}">${t}</button>`; return `<div class="fodd"><p><span class="ftag r">محتاج إجابتك</span> ${w} رقم <b>${esc(a.no)}</b> (${esc(a.customer)}) موجود قبل كده بشكل مختلف: كان ${N(a.old.total)} يوم ${D(a.old.date)}، وبقى ${N(a.now.total)} يوم ${D(a.now.date)}.</p><div class="fbtns">${b('new', 'خد الجديد')}${b('old', 'سيب القديم')}${b('both', 'الاتنين صح')}</div></div>`; };
     return head('رفع تقارير الأسبوع', 'ترفع، تراجع، تعتمد. مفيش حاجة بتتغير قبل ما تعتمد.', false) +
-      `<div class="fcard"><h3>1. ارفع الملفات كلها مرة واحدة</h3><p class="fsub">البرنامج بيعرف لوحده كل ملف فيه إيه: مبيعات، تحصيل، مديونية، تكلفة، موردين، قوايم مالية، أو ملفات السنة الـExcel.</p><label class="fdrop"><b>اختار الملفات</b><span>PDF من QuickBooks أو Excel، ملف أو أكتر</span><input type="file" id="finFiles" accept="application/pdf,.pdf,.xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" multiple${busy ? ' disabled' : ''}></label>${sending.length ? `<div style="margin-top:10px" role="status">${sending.map((x) => `<p>${x.state === 'ok' ? '<span class="ftag ok">✓ اتقرا</span>' : x.state === 'bad' ? '<span class="ftag r">✗ ماترفعش</span>' : x.state === 'now' ? '<span class="ftag">بيتقري…</span>' : '<span class="ftag">مستني</span>'} ${esc(x.name)}${x.msg ? `<br><small class="${x.state === 'bad' ? 'fneg' : 'fsub'}">${esc(x.msg)}</small>` : ''}</p>`).join('')}</div>` : ''}</div>` +
-      (R.length ? `<div class="fcard"><h3>2. راجع الملخص</h3>${R.map((r) => `<div style="margin-top:12px"><p class="fsub" style="margin:0">${esc(r.name)} · <a href="/api/finance/file/${r.id}" target="_blank" rel="noopener">افتح الملف</a></p><table class="ftb fstk"><thead><tr><th>التقرير</th><th>السطور</th><th>الإجمالي</th><th>المراجعة</th></tr></thead><tbody>${line(r)}</tbody></table>${r.stop.slice(0, 8).map((x) => `<p><span class="ftag r">✗ مش راكب</span> ${esc(x.title)} (صفحة ${x.pages[0]}${x.pages[1] > x.pages[0] ? '–' + x.pages[1] : ''}): ${esc(x.msg)}</p>`).join('')}${r.ask.map((a) => q(r, a)).join('')}${r.note.map(note).join('')}<div class="fbtns"><button data-drop="${r.id}">امسح الملف ده</button></div></div>`).join('')}</div>` +
-        `<div class="fcard"><h3>3. اعتمد</h3><p>${stop ? 'فيه ملف أرقامه مش راكبة. امسحه واطبع التقرير من QuickBooks تاني، وبعدها اعتمد الباقي.' : ask ? 'جاوب على السؤال اللي فوق الأول.' : 'الأرقام هتظهر في الشاشات على طول. ولو اكتشفت غلطة بعدها، فيه زرار «إلغاء الرفع».'}</p><button class="fbig" data-approve${stop || ask || busy ? ' disabled' : ''}>اعتمد ${R.length > 1 ? 'التقارير' : 'التقرير'}</button></div>` : '') +
+      `<div class="fcard"><h3>1. ارفع الملفات كلها مرة واحدة</h3><p class="fsub">البرنامج بيعرف لوحده كل ملف فيه إيه: مبيعات، تحصيل، مديونية، تكلفة، موردين، قوايم مالية، أو ملفات السنة الـExcel. أرصدة الموردين ممكن ترفعها صورة، ولو كذا صفحة اختار صورهم مع بعض.</p><label class="fdrop"><b>اختار الملفات</b><span>PDF من QuickBooks أو Excel، أو صورة لأرصدة الموردين</span><input type="file" id="finFiles" accept="image/*,application/pdf,.pdf,.xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" multiple${busy ? ' disabled' : ''}></label>${sending.length ? `<div style="margin-top:10px" role="status">${sending.map((x) => `<p>${x.state === 'ok' ? '<span class="ftag ok">✓ اتقرا</span>' : x.state === 'bad' ? '<span class="ftag r">✗ ماترفعش</span>' : x.state === 'now' ? '<span class="ftag">بيتقري…</span>' : '<span class="ftag">مستني</span>'} ${esc(x.name)}${x.msg ? `<br><small class="${x.state === 'bad' ? 'fneg' : 'fsub'}">${esc(x.msg)}</small>` : ''}</p>`).join('')}</div>` : ''}</div>` +
+      (R.length ? `<div class="fcard"><h3>2. راجع الملخص</h3>${R.map((r) => `<div style="margin-top:12px"><p class="fsub" style="margin:0">${esc(r.name)} · <a href="/api/finance/file/${r.id}" target="_blank" rel="noopener">افتح الملف</a></p><table class="ftb fstk"><thead><tr><th>التقرير</th><th>السطور</th><th>الإجمالي</th><th>المراجعة</th></tr></thead><tbody>${line(r)}</tbody></table>${r.reports[0].photo ? photoBox(r) : ''}${r.stop.slice(0, 8).map((x) => x.photo ? `<p><span class="ftag am">! باقي</span> ${esc(x.msg)}</p>` : `<p><span class="ftag r">✗ مش راكب</span> ${esc(x.title)} (صفحة ${x.pages[0]}${x.pages[1] > x.pages[0] ? '–' + x.pages[1] : ''}): ${esc(x.msg)}</p>`).join('')}${r.ask.map((a) => q(r, a)).join('')}${r.note.map(note).join('')}<div class="fbtns"><button data-drop="${r.id}">امسح الملف ده</button></div></div>`).join('')}</div>` +
+        `<div class="fcard"><h3>3. اعتمد</h3><p data-apmsg>${pic ? 'كمّل مراجعة جدول الصورة واحفظه الأول.' : stop ? 'فيه ملف أرقامه مش راكبة. امسحه واطبع التقرير من QuickBooks تاني، وبعدها اعتمد الباقي.' : ask ? 'جاوب على السؤال اللي فوق الأول.' : 'الأرقام هتظهر في الشاشات على طول. ولو اكتشفت غلطة بعدها، فيه زرار «إلغاء الرفع».'}</p><button class="fbig" data-approve${stop || pic || ask || busy ? ' disabled' : ''}>اعتمد ${R.length > 1 ? 'التقارير' : 'التقرير'}</button></div>` : '') +
       (S.names.length ? `<div class="fcard"><h3>أسماء مقصوصة في التقارير</h3><p class="fsub">تأكدها مرة واحدة والبرنامج يفتكرها.</p>${S.names.map((n) => `<div class="fodd"><p><b>${esc(n.name)}…</b> <span class="ftag">${esc(n.rep)}</span> هو مين؟</p><div class="fbtns">${n.like.map((l) => `<button data-name="${n.id}" data-to="${l.id}">${esc(l.name)}</button>`).join('')}<button data-name="${n.id}">عميل تاني لوحده</button></div></div>`).join('')}</div>` : '') +
       (done.length ? `<div class="fcard"><h3>الملفات اللي اترفعت</h3>${table(['الملف', 'فيه إيه', 'الحالة', ''], done.map((f) => row([`<a href="/api/finance/file/${f.id}" target="_blank" rel="noopener">${esc(f.name)}</a>`, ['فيه إيه', f.kinds.map((k) => `${STN[k.st] || KIND[k.kind] || ''} ${k.from === k.to ? D(k.to, true) : span(k)}<small>${N(k.total)}</small>`).join('')], ['الحالة', f.state === 'approved' ? '<span class="ftag ok">معتمد</span>' : '<span class="ftag">ملغي</span>'], f.state === 'approved' ? `<button data-cancel="${f.id}" data-n="${esc(f.name)}">إلغاء الرفع</button>` : ''])))}</div>` : '');
   }
   async function send(files) {
     if (busy || !files.length) return;
-    busy = true; sending = files.map((f) => ({ name: f.name, state: 'wait' })); draw();
-    for (const [i, f] of files.entries()) {
-      const x = sending[i]; x.state = 'now'; draw();
+    // the photos chosen together are the pages of one list
+    const pics = files.filter(isPic), jobs = [...files.filter((f) => !isPic(f)).map((f) => ({ f, name: f.name })), ...(pics.length ? [{ pics, name: pics.length === 1 ? pics[0].name : `${pics[0].name} + ${pics.length - 1}` }] : [])];
+    busy = true; sending = jobs.map((x) => ({ name: x.name, state: 'wait' })); draw();
+    for (const [i, { f, pics: ps, name }] of jobs.entries()) {
+      const x = sending[i]; x.state = 'now'; x.msg = ps ? 'قراية الصورة ممكن تاخد دقيقة.' : ''; draw();
       try {
-        if (f.size > 20 * 1048576) throw new Said('الملف أكبر من 20 ميجا.');
-        let r; for (let n = 0; ; n++) try { r = await call('/api/finance/upload?name=' + encodeURIComponent(f.name), f, 'application/octet-stream'); break; } catch (e) { if (e instanceof Said || n >= 2) throw e; await new Promise((ok) => setTimeout(ok, 1500)); }
-        x.state = 'ok'; x.msg = r.again === 'approved' ? 'الملف ده اترفع واتعمد قبل كده، فمش هيتحسب تاني.' : r.again ? 'الملف ده مرفوع ومستني اعتمادك.' : '';
+        let url = '/api/finance/upload?name=' + encodeURIComponent(name), body = f;
+        if (ps) { if (ps.length > 6) throw new Said('ارفع 6 صور بالكتير في المرة.'); const bs = []; for (const p of ps) bs.push(await jpeg(p)); body = new Blob(bs); url = `/api/finance/photos?name=${encodeURIComponent(name)}&sizes=${bs.map((b) => b.size)}`; }
+        if (body.size > 20 * 1048576) throw new Said(ps ? 'الصور كبيرة قوي. ارفعها على مرتين.' : 'الملف أكبر من 20 ميجا.');
+        // the net may drop while a photo is being read: the reading goes on there, and asking again finds it
+        let r; for (let n = 0; ; n++) try { r = await call(url, body, 'application/octet-stream'); break; } catch (e) { const wait = ps && e.status === 503 && n < 30; if (!wait && (e instanceof Said || n >= 2)) throw e; await new Promise((ok) => setTimeout(ok, wait ? 4000 : 1500)); }
+        x.state = 'ok'; x.msg = r.again === 'approved' ? 'الملف ده اترفع واتعمد قبل كده، فمش هيتحسب تاني.' : r.again ? 'الملف ده مرفوع ومستني اعتمادك.' : ps ? 'راجع الجدول تحت قبل ما تعتمد.' : '';
       } catch (e) { x.state = 'bad'; x.msg = why(e); }
       draw();
     }
@@ -349,7 +382,7 @@
   // ---------- events ----------
   document.addEventListener('click', async (e) => {
     if (!root || !root.contains(e.target)) return;
-    const b = e.target.closest('[data-re],[data-mix],[data-act],[data-limits],[data-vendor],[data-set],[data-accts],[data-t],[data-go],[data-more],[data-approve],[data-cancel],[data-drop],[data-choice],[data-name]'); if (!b || b.disabled) return; const d = b.dataset;
+    const b = e.target.closest('[data-re],[data-mix],[data-act],[data-limits],[data-vendor],[data-set],[data-accts],[data-t],[data-go],[data-more],[data-approve],[data-cancel],[data-drop],[data-choice],[data-name],[data-psave],[data-padd],[data-pdel],[data-psign]'); if (!b || b.disabled) return; const d = b.dataset;
     if ('re' in d) load();
     else if (d.mix) await doing(() => act('kind', { id: d.mix, kind: b.getAttribute('aria-pressed') === 'true' ? 'normal' : 'mixed' }), 'اتحفظ.');
     else if (d.act) await doing(() => act('act', { from: V.period.from, to: V.period.to, id: d.id, status: b.getAttribute('aria-pressed') === 'true' ? null : d.act }), 'اتسجل.');
@@ -362,7 +395,13 @@
     else if (d.more) { list[d.more] = !list[d.more]; draw(); }
     else if ('approve' in d) { const ids = R.map((r) => r.id); await doing(async () => { b.disabled = true; await act('approve', { ids }); sending = []; at = null; tab = R.some((r) => r.reports.some((x) => ['sales', 'pay', 'bal'].includes(x.kind))) ? 'week' : 'up'; }, 'اتعمدت. الأرقام ظهرت في الشاشات.'); }
     else if (d.cancel) { if (await api.ask(`إلغاء رفع «${d.n}»؟`, 'أرقامه هتتشال من الشاشات وترجع زي ما كانت قبله. الملف نفسه بيفضل محفوظ، وتقدر ترفعه تاني.')) await doing(() => act('cancel', { id: d.cancel }), 'اتلغى، والأرقام رجعت زي ما كانت قبله.'); }
-    else if (d.drop) await doing(async () => { await act('drop', { id: d.drop }); sending = []; }, 'اتمسح.');
+    else if (d.drop) await doing(async () => { await act('drop', { id: d.drop }); ED.delete(d.drop); sending = []; }, 'اتمسح.');
+    else if (d.psave) await doing(() => savePhoto(d.psave), 'الجدول اتحفظ.');
+    else if ('padd' in d || d.pdel || d.psign) {
+      const id = b.closest('[data-ph]').dataset.ph, e = ED.get(id); e.dirty = true;
+      if ('padd' in d) e.rows.push({ name: '', v: '', sure: true }); else if (d.pdel) e.rows.splice(+d.pdel, 1); else { const x = e.rows[+d.psign], p = pias(x.v); if (p) x.v = shown(-p); }
+      draw(); if ('padd' in d) $(`[data-ph="${id}"] [data-pe=name][data-i="${e.rows.length - 1}"]`, root)?.focus();
+    }
     else if (d.choice) await doing(() => act('choose', { id: d.b, key: d.k, choice: d.choice }));
     else if (d.name) await doing(() => act('name', { id: d.name, to: d.to || null }), 'اتحفظ.');
   });
@@ -373,6 +412,13 @@
     else if (e.target.matches('[data-period]')) { const [from, to] = e.target.value.split('|'); at = { from, to }; load(); }
     else if (e.target.dataset.keep === 'rep') { list.rep = e.target.value; draw(); }
   });
+  document.addEventListener('input', (ev) => { // the table of a photo
+    const t = ev.target, k = t.dataset?.pe, box = k && root?.contains(t) && t.closest('[data-ph]'), e = box && ED.get(box.dataset.ph); if (!e) return; e.dirty = true;
+    if (k === 'v' || k === 'total') { const v = lat(t.value), at = t.selectionStart; if (v !== t.value) { t.value = v; try { t.setSelectionRange(at, at); } catch { /* fine */ } } t.classList.toggle('bad', Number.isNaN(pias(v))); }
+    if (k === 'name' || k === 'v') { const x = e.rows[+t.dataset.i]; x[k] = t.value; } else if (k === 'noTotal') { e.noTotal = t.checked; const i = $('[data-pe=total]', box); i.disabled = t.checked; if (t.checked) i.value = e.total = ''; } else e[k] = t.value;
+    $('[data-adds]', box).innerHTML = adds(e); const a = $('[data-approve]', root); if (a) { a.disabled = true; $('[data-apmsg]', root).textContent = 'كمّل مراجعة جدول الصورة واحفظه الأول.'; }
+  });
+  document.addEventListener('focusout', (ev) => { const t = ev.target, k = t.dataset?.pe; if ((k !== 'v' && k !== 'total') || !root?.contains(t)) return; const p = pias(t.value), e = ED.get(t.closest('[data-ph]').dataset.ph); if (Number.isNaN(p) || !e) return; t.value = shown(p); if (k === 'v') e.rows[+t.dataset.i].v = t.value; else e.total = t.value; });
   document.addEventListener('input', (e) => { if (root?.contains(e.target) && ['q', 'cq', 'iq', 'bq'].includes(e.target.dataset.keep)) { list[e.target.dataset.keep] = e.target.value; draw(); } });
   let tip = null; const over = (e) => { const t = root?.contains(e.target) && e.target.closest?.('[data-tip]'); if (!t) { if (tip) tip.hidden = true; return; } if (!tip) { tip = document.createElement('div'); tip.className = 'ftip fin'; document.body.append(tip); } tip.textContent = t.dataset.tip; tip.hidden = false; const r = t.getBoundingClientRect(); tip.style.left = Math.max(8, Math.min(innerWidth - tip.offsetWidth - 8, r.left + r.width / 2 - tip.offsetWidth / 2)) + 'px'; tip.style.top = Math.max(8, r.top + 6) + 'px'; };
   for (const k of ['pointermove', 'pointerdown', 'focusin']) document.addEventListener(k, over); addEventListener('scroll', () => { if (tip) tip.hidden = true; }, { passive: true }); addEventListener('resize', () => { if (tab === 'grow' && root?.isConnected) chart(); });
