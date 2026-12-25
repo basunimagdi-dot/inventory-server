@@ -7,6 +7,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { pool, migrate } from './lib/db.js';
+import { migrateFin, upload as finUpload, review as finReview, finOp } from './lib/fin/store.js';
+import { state as finState, view as finView, lines as finLines, isDay } from './lib/fin/calc.js';
 import { COLLECTIONS, ROLES, ROLE_NAMES, PREVIEW_REFUSAL, HIDDEN_FIELDS, canRead, canReadCollection, writeRefusal, redact, protectHidden, ORGS, orgsOf, orgOf, keeperWarehouses, isOwner, notYours, roleName, mayFinance, mayUpload, mayReadPhotos } from './lib/rules.js';
 import {
   COOKIE, cookieOptions, createSession, endSession, userFromRequest, ensureFirstAdmin,
@@ -117,6 +119,7 @@ app.get('/shim.js', (req, res) => res.set('Cache-Control', 'no-cache').sendFile(
 // Installing the site as an app (these must load without signing in).
 app.get('/manifest.webmanifest', (req, res) => res.type('application/manifest+json').set('Cache-Control', 'no-cache').sendFile(pub('manifest.webmanifest')));
 app.get('/sw.js', (req, res) => res.type('application/javascript').set('Cache-Control', 'no-cache').sendFile(pub('sw.js')));
+app.get('/fin.js', (req, res) => res.type('application/javascript').set('Cache-Control', 'no-cache').sendFile(pub('fin.js')));
 app.get('/invoice.js', (req, res) => res.type('application/javascript').set('Cache-Control', 'no-cache').sendFile(pub('invoice.js')));
 app.get('/offline.html', (req, res) => sendPage(res.set('Cache-Control', 'no-cache'), page('offline.html')));
 for (const f of ['icon-180.png', 'icon-192.png', 'icon-512.png', 'icon-maskable-512.png']) {
@@ -317,7 +320,18 @@ app.use('/api/finance', needUser, (req, res, next) => {
   if (mayFinance(req.user)) return next();
   next(new HttpError(403, 'permission_denied', req.user.previewing ? 'التحليل المالي مقفول في وضع المعاينة. ارجع لحسابك.' : 'التحليل المالي لصاحب البرنامج بس دلوقتي.'));
 });
-app.get('/api/finance/state', (req, res) => res.set('Cache-Control', 'no-store').json({ reports: 0 }));
+const noStore = (res) => res.set('Cache-Control', 'no-store'), days2 = (q) => { if ((q.from || q.to) && !(isDay(q.from) && isDay(q.to))) throw new HttpError(400, 'invalid_argument', 'فترة مش صالحة.'); return q; };
+app.get('/api/finance/state', wrap(async (req, res) => noStore(res).json(await finState())));
+app.get('/api/finance/view', wrap(async (req, res) => noStore(res).json(await finView(days2(req.query)))));
+app.get('/api/finance/lines', wrap(async (req, res) => noStore(res).json(await finLines(days2(req.query)))));
+app.post('/api/finance/upload', express.raw({ type: () => true, limit: '20mb' }), wrap(async (req, res) => res.json(await finUpload(req.user, req.body, req.query.name))));
+app.get('/api/finance/review', wrap(async (req, res) => { const ids = String(req.query.ids || '').split(',').filter((x) => /^[a-z0-9]{10,40}$/.test(x)).slice(0, 40); noStore(res).json(ids.length ? await finReview(pool, ids) : []); }));
+app.get('/api/finance/file/:id', wrap(async (req, res) => {
+  const f = (await pool.query('SELECT f.name, f.bytes FROM fin_batches b JOIN fin_files f ON f.id = b.file_id WHERE b.id = $1', [req.params.id])).rows[0];
+  if (!f) throw new HttpError(404, 'not_found', 'الملف مش موجود.');
+  noStore(res).set({ 'Content-Type': 'application/pdf', 'Content-Security-Policy': "sandbox; default-src 'none'", 'Content-Disposition': `inline; filename*=UTF-8''${encodeURIComponent(f.name)}` }).send(f.bytes);
+}));
+app.post('/api/finance/op', express.json({ limit: '50kb' }), wrap(async (req, res) => res.json(await finOp(req.user, req.body || {}))));
 
 // The app's actions: checked, calculated and saved here in one step (lib/ops.js).
 app.post('/api/op', needUser, express.json({ limit: '5mb' }), wrap(async (req, res) => {
@@ -666,14 +680,15 @@ const asHttp = (fn) => wrap(async (req, res) => {
 });
 // A download runs outside the page, so the page can't see it fail. It first asks for a number, and then asks
 // how the download with that number is going.
+const sizeFor = async (user) => ({ ...(await dataSize()), ...(mayFinance(user) ? {} : { reports: 0, finance: 0 }) });
 const downloads = new Map();
 app.post('/api/export/start', needAdmin, express.json({ limit: '10kb' }), asHttp(async (req, res) => {
   const { only, name } = req.body || {};
   if (name) snapshotPath(name);
-  const z = await dataSize(), t = newId();
+  const z = await sizeFor(req.user), t = newId();
   for (const [k, d] of downloads) if (Date.now() - d.at > 86400e3) downloads.delete(k);
   downloads.set(t, { user: req.user.id, at: Date.now(), state: 'waiting' });
-  res.json({ t, size: name ? listSnapshots().find((x) => x.name === name)?.size : z.data + (only === 'data' ? 0 : z.pictures * 4 / 3) });
+  res.json({ t, size: name ? listSnapshots().find((x) => x.name === name)?.size : z.data + z.finance + (only === 'data' ? 0 : (z.pictures + z.reports) * 4 / 3) });
 }));
 app.get('/api/export/state/:t', needAdmin, wrap(async (req, res) => {
   const d = downloads.get(req.params.t);
@@ -696,15 +711,16 @@ app.get('/api/export', needAdmin, asHttp(async (req, res) => {
   follow(req, res, data ? 'export-data' : 'export', data ? 'تنزيل البيانات من غير الصور' : 'تنزيل نسخة احتياطية');
   await pool.query('SELECT 1'); // a database that is down is said now, not in the middle of the file
   res.set({ 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', 'Content-Disposition': `attachment; filename="inventory-${data ? 'data' : 'backup'}-${new Date().toISOString().slice(0, 10)}.json"` });
-  try { await writeBackup(res, { pictures: !data }); res.end(); } catch (e) { if (!res.headersSent) throw e; console.error('export:', e.message); res.destroy(); }
+  try { await writeBackup(res, { pictures: !data, finance: mayFinance(req.user) }); res.end(); } catch (e) { if (!res.headersSent) throw e; console.error('export:', e.message); res.destroy(); }
 }));
 // The automatic copies kept on the server, how big everything is, and when the owner last downloaded one.
 app.get('/api/backups', needAdmin, asHttp(async (req, res) => {
   const { rows } = await pool.query("SELECT max(at) FILTER (WHERE op = 'export') AS at, max(at) FILTER (WHERE op = 'export-data') AS data FROM audit WHERE op IN ('export', 'export-data')");
-  res.set('Cache-Control', 'no-store').json({ list: listSnapshots(), lastDownload: rows[0].at, lastData: rows[0].data, ...(req.query.sizes ? { size: await dataSize(), free: freeSpace() } : {}) });
+  res.set('Cache-Control', 'no-store').json({ list: listSnapshots(), lastDownload: rows[0].at, lastData: rows[0].data, ...(req.query.sizes ? { size: await sizeFor(req.user), free: freeSpace() } : {}) });
 }));
 app.get('/api/backups/:name', needAdmin, asHttp(async (req, res) => {
   noPreview(req);
+  if (!mayFinance(req.user) && (await pool.query('SELECT 1 FROM fin_batches LIMIT 1')).rowCount) throw new HttpError(403, 'forbidden', 'النسخ دي فيها بيانات التحليل المالي، فتنزيلها لصاحب البرنامج بس. تقدر تنزّل نسخة جديدة من الزرار اللي فوق.');
   follow(req, res, 'export', 'تنزيل نسخة احتياطية');
   const p = snapshotPath(req.params.name);
   res.set('Cache-Control', 'no-store').download(p, req.params.name);
@@ -734,9 +750,10 @@ async function bring(req, file, mode, step) {
   step?.('بيراجع الملف');
   const b = await openBackup(file);
   try {
-    const c = await checkBackup(b);
+    const c = await checkBackup(b), finance = mayFinance(req.user);
+    if (!finance) delete c.finance; // not his to see, and his import doesn't touch it
     if (req.query.check) return c;
-    const { counts, saved } = await runImport(b, mode, req.user.username, step);
+    const { counts, saved } = await runImport(b, mode, req.user.username, step, { finance });
     for (const k of COLLECTIONS) broadcast(k);
     return { ok: true, counts, saved, missingFiles: c.missingFiles };
   } finally { await b.close(); }
@@ -768,6 +785,7 @@ app.get('/api/log', needAdmin, wrap(async (req, res) => {
   noPreview(req);
   const p = [], cond = [], before = Number(req.query.before), q = clean(req.query.q, 60), who = clean(req.query.user, 80);
   if (Number.isSafeInteger(before) && before > 0) { p.push(before); cond.push(`id < $${p.length}`); }
+  if (!mayFinance(req.user)) cond.push("collection IS DISTINCT FROM 'finance'");
   if (who) { p.push(who); cond.push(`username = $${p.length}`); }
   if (q) { p.push('%' + q.replace(/[\\%_]/g, '\\$&') + '%'); cond.push(`(label ILIKE $${p.length} OR changes::text ILIKE $${p.length})`); }
   if (/^\d{4}-\d{2}-\d{2}$/.test(String(req.query.day || ''))) { p.push(req.query.day); cond.push(`(at AT TIME ZONE 'Africa/Cairo')::date = $${p.length}::date`); }
@@ -794,6 +812,7 @@ const port = Number(process.env.PORT) || 8080;
 const host = process.env.HOST || '0.0.0.0';
 await beforeUpgrade();
 await migrate();
+await migrateFin();
 await ensureFirstAdmin();
 await primeClock();
 startNightly();

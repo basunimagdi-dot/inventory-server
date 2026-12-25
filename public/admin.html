@@ -348,7 +348,7 @@ async function loadLog(more) {
 $('#lgF').addEventListener('submit', (e) => { e.preventDefault(); loadLog(); });
 $('#lgM').addEventListener('click', once(() => loadLog(true)));
 
-const AR = { warehouses: 'مخازن', items: 'أصناف', moves: 'حركات', counts: 'جرود', invoices: 'فواتير بيع', purchases: 'فواتير شراء', parties: 'عملاء وموردين', payments: 'دفعات', inbox: 'جرد من اللينك', settings: 'بيانات الشركة', pictures: 'صور وملفات' };
+const AR = { warehouses: 'مخازن', items: 'أصناف', moves: 'حركات', counts: 'جرود', invoices: 'فواتير بيع', purchases: 'فواتير شراء', parties: 'عملاء وموردين', payments: 'دفعات', inbox: 'جرد من اللينك', settings: 'بيانات الشركة', pictures: 'صور وملفات', finance: 'تقارير تحليل مالي' };
 const whenT = (d) => new Date(d).toLocaleString('ar-EG-u-nu-latn', { dateStyle: 'medium', timeStyle: 'short' });
 const size = (b) => (b >= 1073741824 ? (b / 1073741824).toFixed(1) + ' جيجا' : b > 1048576 ? (b / 1048576).toFixed(1) + ' ميجا' : Math.max(1, Math.round(b / 1024)) + ' كيلوبايت');
 const show = (el) => el.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
@@ -359,7 +359,7 @@ async function loadSnaps() {
   try {
     const { list, lastDownload, lastData, size: z, free } = await api('/api/backups?sizes=1');
     $('#lastDl').textContent = (lastDownload ? 'آخر مرة نزّلت نسخة: ' + ago(lastDownload) + '.' : 'لسه منزّلتش نسخة على جهازك.') + (lastData ? ' آخر مرة نزّلت البيانات بس: ' + ago(lastData) + '.' : '');
-    const full = z.data + z.pictures * 4 / 3, night = list.find((x) => x.kind === 'nightly');
+    const full = z.data + (z.finance || 0) + (z.pictures + (z.reports || 0)) * 4 / 3, night = list.find((x) => x.kind === 'nightly');
     $('#bSize').textContent = `البيانات ${size(z.data)}، و${z.files ? 'الصور والملفات ' + size(z.pictures) + ' (' + z.files + ' ملف)' : 'مفيش صور لسه'}. النسخة الكاملة حوالي ${size(full)}. الفاضي على السيرفر ${size(free)}.`;
     $('#snaps').innerHTML = list.length ? '' : 'أول نسخة هتتعمل الليلة دي.';
     const warn = [night && Date.now() - new Date(night.at) > 2.5 * 864e5 ? 'آخر نسخة تلقائية ' + ago(night.at) + '. النسخ اللي بتتعمل كل ليلة واقفة، كلّم المبرمج.' : '', free < 1.5 * 1073741824 + full ? 'المساحة الفاضية على السيرفر قليلة (' + size(free) + ')، والنسخ الجديدة ممكن تقف. نزّل نسخة على جهازك.' : ''].filter(Boolean);
@@ -440,6 +440,9 @@ async function bring(url, mode, btn, m, drop) {
     if (mode === 'replace') L.push('كل البيانات هترجع لحالة النسخة دي بالظبط:', '• ' + c.changed + ' سجل هيرجع لشكله القديم' + (c.newer ? '، منهم ' + c.newer + ' اتعدّلوا بعد النسخة' : '') + '.', '• ' + c.onlyHere + ' سجل موجودين دلوقتي ومش في النسخة هيتشالوا.', '• ' + c.fresh + ' سجل ناقصين هيرجعوا.');
     else if (mode === 'merge') L.push('• ' + c.fresh + ' سجل ناقصين هيتضافوا.', '• ' + c.changed + ' سجل مختلفين هياخدوا كلام الملف' + (c.newer ? '، منهم ' + c.newer + ' اتعدّلوا بعد الملف وتعديلهم هيضيع' : '') + '.', '• ' + c.onlyHere + ' سجل مش في الملف هيفضلوا زي ما هم.', ...(c.stock ? ['تنبيه: رصيد ' + c.stock + ' صنف هيرجع لرقم الملف، بس الحركات والجرد اللي اتسجلوا بعده هيفضلوا، فالأرصدة مش هتطابق الحركات. لو عاوز ترجع لحالة النسخة، اختار «ارجع لحالة الملف بالظبط».'] : []));
     else L.push(c.docs ? '• ' + c.fresh + ' سجل ناقصين هيتضافوا.' : '• الصور والملفات الناقصة بس هتتضاف.', '• مفيش أي حاجة موجودة دلوقتي هتتغيّر' + (c.changed ? '، حتى الـ' + c.changed + ' سجل المختلفين عن الملف' : '') + '.');
+    const F = c.finance;
+    if (F && F.file === null && F.now) L.push('• النسخة دي مفيهاش بيانات «التحليل المالي»، فالتقارير الموجودة دلوقتي (' + F.now + ' ملف) هتفضل زي ما هي.');
+    else if (F && F.file !== null && (F.file || F.now) && !F.same) L.push(mode === 'replace' ? '• «التحليل المالي»: ' + F.now + ' ملف معتمد دلوقتي، وهيبقوا ' + F.file + ' زي النسخة.' : '• «التحليل المالي»: النسخة فيها ' + F.file + ' ملف معتمد، والناقص هيتضاف.');
     if (c.missingFiles) L.push('تنبيه: ' + c.missingFiles + ' صورة أو ملف مذكورين في النسخة ومش موجودين.');
     L.push('', 'قبل أي تغيير هتتحفظ نسخة من بياناتك الحالية على السيرفر. تكمّل؟');
     if (!confirm(L.join('\n'))) { if (drop) drop(); say(m, 'محصلش أي تغيير.', true); return; }
