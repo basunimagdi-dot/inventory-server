@@ -198,6 +198,7 @@
   // Every press of «حفظ» gets its own number. If the reply is lost, the same number is sent again, and the
   // server answers with what it already saved instead of saving twice.
   const OFFLINE = 'النت قطع قبل ما الرد يوصل. دوس تاني لما النت يرجع، ومش هتتسجل مرتين.';
+  const NOWORD = 'السيرفر مردّش رد واضح، فالحفظ ممكن يكون اتسجل. دوس حفظ تاني بعد شوية، ومش هيتسجل مرتين.'; // 502 while the server starts again
   const MAYBE = 'الحساب المفتوح على المتصفح ده اتغيّر. الحفظ اللي فات ممكن يكون وصل: ارجع لحسابك ودوس حفظ تاني، ومش هيتسجل مرتين.';
   // which form -> {id, json} of a save that isn't settled. lost: a reply to it never came, so it may have been saved; at: when
   const pending = new Map();
@@ -214,7 +215,7 @@
         if (e.status && e.status < 500) { e.again = k > 0; throw e; } // the server answered: refused. Again: an earlier try may have been saved
         if (p) { p.lost = true; p.at = Date.now(); }
         if (k < 2) { await nap(k ? 2500 : 800); continue; }
-        if (!e.status) { e.code = 'unavailable'; e.msg = OFFLINE; }
+        if (e.status) e.msg = NOWORD; else { e.code = 'unavailable'; e.msg = OFFLINE; }
         e.unknown = true; throw e;
       } finally { clearTimeout(t); }
     }
@@ -238,11 +239,15 @@
       } catch (e) {
         // Refused because of who is asking, not because of what was sent: the number stays, so that the next press can't save it twice.
         const who = e.code === 'account_changed' || e.status === 401;
-        if ((!e.unknown && !who) || /^[cl]s\d+$/.test(key)) pending.delete(key); // the numbers of a stocktake go again by themselves, as a new save
+        const count = /^[cl]s\d+$/.test(key); // the numbers of a stocktake go again by themselves, as a new save
+        if ((!e.unknown && !who) || count) pending.delete(key);
+        if (count && e.msg === NOWORD) e.msg = '';
         if (e.code === 'account_changed' && p.lost) e.msg = MAYBE;
         throw e;
       }
     },
+    // a save whose reply never came: the page asks before it is left (signed out: the bar has said so already)
+    unsure: () => !out && unsure(),
     read: (op, data) => { const stop = new AbortController(), t = setTimeout(() => stop.abort(), 30000); return post('/api/op', { op, data }, { signal: stop.signal }).finally(() => clearTimeout(t)); },
     // Was there a save from this form whose reply never came? Asks the server, and closes it if it never arrived.
     settle: async (key) => {

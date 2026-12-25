@@ -631,10 +631,11 @@ const askZero=list=>new Promise(res=>{$('#zeroB').innerHTML=list.map(x=>`<label 
   const d=$('#zeroDlg');d.returnValue='';d.showModal();d.addEventListener('close',()=>res(d.returnValue==='y'?Object.fromEntries([...d.querySelectorAll('[data-z]')].map(x=>[x.dataset.z,x.value===x.dataset.was?'price':num(x.value)])):null),{once:true})});
 $('#zeroForm').addEventListener('submit',e=>{e.preventDefault();$('#zeroDlg').close('y')});
 /* before a form is checked again: did its last save arrive although its reply didn't? then it is done, and isn't saved again.
-   sig = what is written in the form, what = its name for the user. When something else is written by now, the form stays as it is: it may be another record. */
-const SIG={},sigOf=(f,...no)=>JSON.stringify([...f.elements].filter(x=>/^(input|select|textarea)$/i.test(x.tagName)&&!no.includes(x.name)).map(x=>x.type==='checkbox'||x.type==='radio'?x.checked:enD(x.value).trim()).filter(x=>x!==''));
-const sent=async(key,tell,done,sig,what)=>{let r;const was=SIG[key];try{r=ops&&await ops.settle(key)}catch(e){tell(errTxt(e));return true}SIG[key]={sig,what};if(!r||!r.done)return false;
-  if(was&&was.sig!==sig){tell('الحفظ اللي فات'+(was.what?' («'+was.what+'»)':'')+' كان وصل واتسجل فعلاً قبل ما النت يقطع. اللي مكتوب دلوقتي مختلف عنه ولسه متسجلش: راجع السجل الأول، ولو عاوز تسجّله دوس حفظ تاني.');return true}
+   sig = what is written in the form (each value with the name of its box), what = its name for the user, kept(key) = the record is in the server with what
+   the earlier press sent. When something else is written by now, the form stays as it is: it may be another record. */
+const SIG={},sigOf=(f,...no)=>JSON.stringify([...f.elements].filter(x=>/^(input|select|textarea)$/i.test(x.tagName)&&!no.includes(x.name)).map(x=>[x.name||x.dataset.k||x.id,x.type==='checkbox'||x.type==='radio'?x.checked:enD(x.value).trim()]).filter(x=>x[1]!==''));
+const sent=async(key,tell,done,sig,what,kept)=>{let r;const was=SIG[key];try{r=ops&&await ops.settle(key)}catch(e){tell(errTxt(e));return true}SIG[key]={sig,what};if(!r||!r.done)return false;
+  if(was&&was.sig!==sig){kept?.();tell('الحفظ اللي فات'+(was.what?' («'+was.what+'»)':'')+' كان وصل واتسجل فعلاً قبل ما النت يقطع. اللي مكتوب دلوقتي مختلف عنه ولسه متسجلش: '+(/^(item|party):new$/.test(key)?'لو بتصلّح نفس الاسم، اقفل الشاشة وعدّله من القايمة. ولو ده واحد تاني، دوس حفظ تاني.':'راجع السجل الأول، ولو عاوز تسجّله دوس حفظ تاني.'));return true}
   tell('');done();toast('اتحفظ فعلاً من المرة اللي فاتت قبل ما النت يقطع، ومتسجلش تاني. لو غيّرت حاجة في الشاشة بعدها، راجعها في السجل.');return true};
 /* a form is locked from the first press until its save ends, so two quick taps save once */
 const once=fn=>{let on=false;return async e=>{e.preventDefault();if(on)return;on=true;const b=e.target.querySelector('[type=submit],button:not([type])');if(b)b.disabled=true;try{return await fn(e)}finally{on=false;if(b)b.disabled=false}}};
@@ -714,15 +715,15 @@ function openItem(id){editId=id||null;const f=$('#itemForm'),i=items.find(x=>x.i
   $('#itemTitle').textContent=id?'تعديل صنف':'صنف جديد';$('#delItem').hidden=!id;$('#itemErr').textContent='';
   $('#openBal').innerHTML=id?'':'<p class="hint">'+(isWhCat()?'رصيد أول المدة (اختياري)':'رصيد أول المدة في كل مخزن (اختياري)')+'</p><div class="f2">'+whs.map(w=>`<label class="fl" data-obl="${esc(w.id)}">${esc(w.name)}<input type="text" data-num autocomplete="off" min="0" step="any" inputmode="decimal" data-ob="${esc(w.id)}" value="0"></label>`).join('')+'</div>';obVis();
   $('#itemForm').elements.type.closest('label').querySelector('small')?.remove();if(isWhCat())$('#itemForm').elements.type.insertAdjacentHTML('afterend','<small class="pkg">الصنف بيتبع مخزن التصنيف بتاعه</small>');
-  itemWas=id?{...i}:null;alRows();phSet(i.photo||'');$('#itemDlg').showModal();f.elements.name.focus()}
-let phId='',phFile=null,itemWas=null;
+  itemWas=id?{...i}:null;itemSent=null;alRows();phSet(i.photo||'');$('#itemDlg').showModal();f.elements.name.focus()}
+let phId='',phFile=null,phK='',itemWas=null,itemSent=null; /* phK: which picture was chosen, the same before and after it is uploaded */
 /* names that stocktake files use for this item. Each can be forgotten */
 const szTx=k=>{const m=/^([\d.]+)(l|kg)$/.exec(k),n=m&&+m[1];return !m?k:n<1?fmt(n*1000)+(m[2]==='l'?' ملي':' جم'):fmt(n)+(m[2]==='l'?' لتر':' كيلو')};
 function alRows(){const i=items.find(x=>x.id===editId),L=i?.aliases||[],C=i?items.filter(x=>inCat(x,i.type)&&orgOf(x)===orgOf(i)):[];$('#itemAlW').hidden=!L.length;
   $('#itemAl').innerHTML=L.map((a,k)=>{const j=String(a).lastIndexOf('|'),n=j<0?a:a.slice(0,j),s=j<0?'':a.slice(j+1);return `<div class="als"><span>${esc(enD(n))}${s?` <span class="sz" style="font-weight:600">${esc(szTx(enD(s)))}</span>`:''}${memoOk(C,i,n,s)?'':`<small>${szKey(s)||szIn(n)?'مش بيتحسب لوحده: الحجم ده غير حجم الصنف':'مش بيتحسب لوحده: الاسم ليه كذا حجم'}</small>`}</span>${ceRO()?'':`<button type="button" class="sm dz" data-ald="${k}" aria-label="شيل الاسم ${esc(n)}">شيل</button>`}</div>`}).join('')}
 $('#itemAl').addEventListener('click',async e=>{const b=e.target.closest('[data-ald]'),i=b&&items.find(x=>x.id===editId);if(!i)return;const a=i.aliases[+b.dataset.ald];b.disabled=true;
   try{const r=await act('alias:'+i.id,'item.alias',{id:i.id,drop:a});i.aliases=r.aliases;for(const x of allItems)if(x.id===i.id)x.aliases=r.aliases;toast('اتشال الاسم. لو جه في ملف تاني البرنامج هيسألك عنه.')}catch(err){toast(errTxt(err))}alRows()});
-function phSet(id,file){phId=id||'';phFile=file||null;$('#itemPhW').hidden=!assetsNs&&!phId;$('#itemPhIn').closest('label').hidden=!assetsNs;
+function phSet(id,file){phId=id||'';phFile=file||null;phK=file?file.size+'.'+file.type:phId;$('#itemPhW').hidden=!assetsNs&&!phId;$('#itemPhIn').closest('label').hidden=!assetsNs;
   const src=phFile?URL.createObjectURL(phFile):phId?'/_blob/'+encodeURIComponent(phId):'',a=$('#itemPhA');a.hidden=!src;a.href=src||'#';$('#itemPhImg').src=src;
   $('#itemPhX').hidden=!src;$('#itemPhL').textContent=src?'غيّر الصورة':'اختار صورة أو صوّر'}
 $('#itemPhIn').addEventListener('change',async e=>{const x=e.target.files[0];e.target.value='';if(!x)return;$('#itemErr').textContent='';try{phSet(phId,await shrink(x))}catch(err){$('#itemErr').textContent=errTxt(err)}});
@@ -747,7 +748,7 @@ for(const k of ['cost','pkgSize','pkgUnit'])$('#itemForm').elements[k].addEventL
 $('#itemForm').addEventListener('submit',once(async e=>{const f=e.target,btn=f.querySelector('[type=submit]');
   const d={size:enD(f.elements.size.value.trim()),name:enD(f.elements.name.value.trim()),code:enD(f.elements.code.value.trim()),barcode:f.elements.barcode.value.trim(),type:f.elements.type.value,unit:f.elements.unit.value.trim(),min:num(f.elements.min.value),cost:num(f.elements.cost.value),pkgSize:num(f.elements.pkgSize.value),pkgUnit:num(f.elements.pkgSize.value)?f.elements.pkgUnit.value.trim()||'كجم':''};
   if(itemWas&&d.cost===cShow(itemWas.cost))d.cost=num(itemWas.cost);
-  const er=$('#itemErr');if(await sent('item:'+(editId||'new'),m=>{er.textContent=m},()=>$('#itemDlg').close(),JSON.stringify(d),d.name))return;if(!d.name){er.textContent='اكتب اسم الصنف.';return}
+  const er=$('#itemErr');if(await sent('item:'+(editId||'new'),m=>{er.textContent=m},()=>$('#itemDlg').close(),JSON.stringify([d,phK,...[...f.querySelectorAll('[data-ob]')].map(x=>[x.dataset.ob,num(x.value)])]),d.name,()=>{if(itemWas&&itemSent)Object.assign(itemWas,itemSent)}))return;if(!d.name){er.textContent='اكتب اسم الصنف.';return}
   if(d.code&&items.some(i=>i.code===d.code&&i.id!==editId)){er.textContent='الكود ده مستخدم لصنف تاني.';return}
   if(d.barcode&&!/^[\x20-\x7E]+$/.test(d.barcode)){er.textContent='الباركود لازم يكون أرقام أو حروف إنجليزي.';return}
   if(d.barcode&&items.some(i=>i.barcode===d.barcode&&i.id!==editId)){er.textContent='الباركود ده مستخدم لصنف تاني.';return}
@@ -764,7 +765,7 @@ $('#itemForm').addEventListener('submit',once(async e=>{const f=e.target,btn=f.q
     if(editId){/* only what was changed here is sent, with the value it had when the screen opened */
       const w=itemWas||{},nm=['min','cost','pkgSize'],eq=(k,a,b)=>nm.includes(k)?Math.abs(num(a)-num(b))<1e-9:String(a??'').trim()===String(b??'').trim(),set={},from={};
       for(const k of Object.keys(d))if(!eq(k,d[k],w[k])){set[k]=d[k];from[k]=w[k]??''}
-      if(Object.keys(set).length){let conv,r;for(;;){try{r=await act('item:'+editId,'item.save',{id:editId,set,from,date:today(),...(conv?{conv}:{})});break}
+      if(Object.keys(set).length){itemSent=set;let conv,r;for(;;){try{r=await act('item:'+editId,'item.save',{id:editId,set,from,date:today(),...(conv?{conv}:{})});break}
         catch(err){if(err.code!=='unit_change'||!err.body)throw err;conv=await askUnit(err.body,w,set);if(!conv)throw noSave('محصلش حفظ.')}}
         if(r.note){$('#itemDlg').close();toast('اتحوّلت الوحدة: '+r.note);return}}}
     else{const open={};f.querySelectorAll('[data-ob]').forEach(x=>{const v=num(x.value);if(v>0)open[x.dataset.ob]=v});
@@ -1377,7 +1378,7 @@ const nextNo=t=>String(Math.max(num(SUM?.next?.[t]),docs(t).reduce((a,v)=>Math.m
 function resetDoc(t){const f=F[t];f.reset();f.dirty=false;f.elements.date.value=today();f.elements.no.value=f.autoNo=nextNo(t);f.elements.disc.value=0;f.querySelector('[data-lines]').innerHTML='';addLine(t);addLine(t);payToggle(f);calc(t);f.querySelector('[data-err]').textContent=''}
 /* what is paid of an invoice: its own payments, and what was collected on the account, oldest invoice first (worked out on the server) */
 const paidOf=(t,v)=>v.status==='void'?0:SUM?(v.id in SUM.open[t]?SUM.open[t][v.id]:num(v.total)):0;
-async function saveDoc(t){const f=F[t],T=DOC[t],er=f.querySelector('[data-err]');er.textContent='';if(await sent('doc:'+t,m=>{er.textContent=m},()=>resetDoc(t),sigOf(f,'no'),'فاتورة '+f.elements.no.value))return;let c=calc(t);const no=f.elements.no.value.trim(),pn=f.elements.party.value.trim(),w=f.elements.wh.value;
+async function saveDoc(t){const f=F[t],T=DOC[t],er=f.querySelector('[data-err]');er.textContent='';if(await sent('doc:'+t,m=>{er.textContent=m},()=>resetDoc(t),sigOf(f,f.autoNo===f.elements.no.value?'no':''),'فاتورة '+f.elements.no.value))return;let c=calc(t);const no=f.elements.no.value.trim(),pn=f.elements.party.value.trim(),w=f.elements.wh.value;
   if(!no||!pn||!w){er.textContent='اكتب رقم الفاتورة و'+T.pl+' واختار المخزن.';return}
   if(docs(t).some(v=>v.no===no&&v.status!=='void')){er.textContent='رقم الفاتورة ده متسجل قبل كده.';return}
   if(!c.lines.length&&!c.errs.length){er.textContent='ضيف صنف واحد على الأقل.';return}if(c.errs.length){er.textContent=c.errs.join(' · ');return}
@@ -1502,6 +1503,7 @@ function payAfter(){const el=$('#payAfter');if(!payP){el.textContent='';return}c
 function openPay(id){payP=parties.find(p=>p.id===id);if(!payP)return;const cust=payP.kind==='cust';pf.reset();pf.elements.date.value=today();payToggle(pf);
   $('#payT').textContent=(cust?'تحصيل من ':'سداد لـ ')+payP.name;$('#payInfo').textContent='الرصيد الحالي: '+money(pBal(payP))+' ج.م';$('#payErr').textContent='';$('#payDiscT').textContent=cust?'خصم مسموح بيه للعميل (ج.م، اختياري)':'خصم مكتسب (ج.م، اختياري)';payAfter();$('#payDlg').showModal();pf.elements.paid.focus()}
 pf.addEventListener('submit',once(async e=>{const pay=readPay(pf,null),er=$('#payErr'),sp=payP.kind==='supp',ds=Math.round(num(pf.elements.disc.value)*100)/100;er.textContent='';
+  if(await sent('pay',m=>{er.textContent=m},()=>$('#payDlg').close(),payP.id+sigOf(pf),(sp?'سداد ':'تحصيل ')+money(pay.amount||ds)+' · '+payP.name))return;
   if(pay.amount<0){er.textContent='المبلغ مينفعش يكون بالسالب. لو بتصلّح دفعة اتسجلت غلط، الغيها من «كشف حساب».';return}
   if(!(pay.amount>0)&&!(ds>0)){er.textContent='اكتب المبلغ أو الخصم.';return}if(pay.amount>0&&pay.method==='cheque'&&(!pay.chequeNo||!pay.due)){er.textContent='اكتب رقم الشيك وتاريخ استحقاقه.';return}
   if(pay.amount>0&&pay.method==='cheque'&&dBad(pay.due,addDays(today(),1830))){er.textContent='راجع السنة في تاريخ استحقاق الشيك.';return}
@@ -2220,13 +2222,14 @@ $('#revBody').addEventListener('keydown',e=>{if(e.key==='Enter'&&['revQ','revN',
 
 /* ---------- connection ---------- */
 /* Shown on every screen, phones too. A failed request or a cut live stream is only a hint: the server itself is asked before saying so */
-let netBad=false,netT=null,netOn=false,dataIn=false,countsIn=false,ceBack=true;const fetch0=window.fetch.bind(window);
+let netBad=false,netOwe=false,netT=null,netOn=false,dataIn=false,countsIn=false,ceBack=true;const fetch0=window.fetch.bind(window);
 window.fetch=async(...a)=>{try{const r=await fetch0(...a);if(netBad)netProbe();return r}catch(e){netProbe();throw e}};
 async function netProbe(){if(netOn)return;netOn=true;clearTimeout(netT);let ok=false,slow=false;const c=new AbortController(),t=setTimeout(()=>c.abort(),8000);try{ok=(await fetch0('/healthz',{cache:'no-store',signal:c.signal})).ok}catch{
     /* no answer in time while the lists are still coming in: the line is slow, not down */
     if(c.signal.aborted&&Date.now()-(window.lastByte?.()||0)<8000)ok=slow=true}clearTimeout(t);netOn=false;
-  const was=netBad;netBad=!ok;clearTimeout(netT);netT=setTimeout(()=>{if(!document.hidden)netProbe()},ok&&!slow?30000:4000);netSay();ceSt();
-  if(was&&ok){if(!slow)document.dispatchEvent(new Event('visibilitychange'));if(ceLeft())ceAuto();lsPush()}} /* the lists are read again, and what was typed meanwhile is sent */
+  const was=netBad;netBad=!ok;if(!ok)netOwe=true;clearTimeout(netT);netT=setTimeout(()=>{if(!document.hidden)netProbe()},ok&&!slow?30000:4000);netSay();ceSt();
+  if(ok&&!slow&&netOwe){netOwe=false;document.dispatchEvent(new Event('visibilitychange'))} /* the lists are read again: at the first real answer, also when the bar went away before it */
+  if(was&&ok){if(ceLeft())ceAuto();lsPush()}} /* and what was typed meanwhile is sent */
 function netSay(){const n=$('#net');document.body.classList.toggle('off',netBad);n.hidden=!netBad;if(!netBad){if(dataIn)setSt('متصل',true);return}
   setSt('مش متصل');const k=ceLeft()||lsAll().length;n.textContent=k?(lsBad?'مش متصل. متقفلش الصفحة، الأرقام لسه متحفظتش':'مش متصل، الأرقام محفوظة على الجهاز'):'مش متصل بالسيرفر. اللي قدامك آخر حاجة وصلت، والحفظ واقف لحد ما النت يرجع'}
 for(const e of ['online','offline','live-down','live-up'])addEventListener(e,()=>netProbe());netT=setTimeout(netProbe,30000);
@@ -2239,8 +2242,9 @@ function ceResume(){if(!dataIn||!countsIn)return;if(ceBack){ceBack=false;let id=
 /* an invoice half typed, or costs not saved yet, are gone after a refresh: ask first */
 let going=false;
 const typedLeft=()=>[...['sale','buy'].filter(t=>F[t].dirty&&(F[t].elements.party.value.trim()||[...F[t].querySelectorAll('[data-lines] input')].some(x=>x.value.trim()))).map(t=>DOC[t].title.replace(' جديدة','')),...(Object.keys(costEd).length?['تكاليف أصناف']:[])];
-addEventListener('beforeunload',e=>{if(!going&&typedLeft().length){e.preventDefault();e.returnValue=''}});
-$('#refresh').addEventListener('click',async e=>{const b=e.currentTarget,tl=typedLeft();if(tl.length&&!await ask('فيه حاجة مكتوبة ولسه متحفظتش','كاتب '+tl.join(' و')+' ولسه محفظتش. لو حدّثت الصفحة دلوقتي هتتمسح. تحدّث؟'))return;going=true;b.classList.add('spin');if(curCount)lsPut();
+addEventListener('beforeunload',e=>{if(!going&&(typedLeft().length||ops?.unsure?.())){e.preventDefault();e.returnValue=''}});
+$('#refresh').addEventListener('click',async e=>{const b=e.currentTarget,tl=typedLeft();if(tl.length&&!await ask('فيه حاجة مكتوبة ولسه متحفظتش','كاتب '+tl.join(' و')+' ولسه محفظتش. لو حدّثت الصفحة دلوقتي هتتمسح. تحدّث؟'))return;
+  if(ops?.unsure?.()&&!await ask('آخر حفظ مجاش رده','ممكن يكون اتسجل. الأضمن ترجع وتدوس حفظ تاني، ومش هيتسجل مرتين. لو حدّثت الصفحة دلوقتي، بص في السجل الأول قبل ما تكتبه من جديد. تحدّث؟'))return;going=true;b.classList.add('spin');if(curCount)lsPut();
   if(netBad&&!await ask('مش متصل','لو حدّثت دلوقتي، الصفحة مش هتفتح تاني غير لما النت يرجع.'+(ceLeft()?' الأرقام اللي كتبتها محفوظة على الجهاز وهترجع معاها.':''))){b.classList.remove('spin');going=false;return}
   if(ceLeft()&&!netBad)await Promise.race([ceSend().catch(()=>{}),new Promise(r=>setTimeout(r,5000))]);setTimeout(()=>location.reload(),150)});
 /* ---------- boot ---------- */
