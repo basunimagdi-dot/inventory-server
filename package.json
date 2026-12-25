@@ -15,7 +15,6 @@
   "dependencies": {
     "@anthropic-ai/sdk": "1.22.0",
     "express": "5.3.0",
-    "pdfjs-dist": "6.5.438",
     "pg": "8.23.1"
   }
 }

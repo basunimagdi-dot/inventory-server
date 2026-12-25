@@ -329,7 +329,7 @@ app.get('/api/finance/review', wrap(async (req, res) => { const ids = String(req
 app.get('/api/finance/file/:id', wrap(async (req, res) => {
   const f = (await pool.query('SELECT f.name, f.bytes FROM fin_batches b JOIN fin_files f ON f.id = b.file_id WHERE b.id = $1', [req.params.id])).rows[0];
   if (!f) throw new HttpError(404, 'not_found', 'الملف مش موجود.');
-  noStore(res).set({ 'Content-Type': 'application/pdf', 'Content-Security-Policy': "sandbox; default-src 'none'", 'Content-Disposition': `inline; filename*=UTF-8''${encodeURIComponent(f.name)}` }).send(f.bytes);
+  noStore(res).set({ 'Content-Type': 'application/pdf', 'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'", 'Content-Disposition': `inline; filename*=UTF-8''${encodeURIComponent(f.name)}` }).send(f.bytes);
 }));
 app.post('/api/finance/op', express.json({ limit: '50kb' }), wrap(async (req, res) => res.json(await finOp(req.user, req.body || {}))));
 
