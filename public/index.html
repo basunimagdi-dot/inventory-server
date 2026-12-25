@@ -421,7 +421,7 @@ body.athome .cp{display:none}
   <div id="rOut" class="scroll"></div>
 </section>
 
-<section id="v-finance" hidden><div class="empty" id="finB" role="status">بيحمّل…</div></section>
+<section id="v-finance" hidden><div id="finB"><div class="empty" role="status">بيحمّل…</div></div></section>
 <section id="v-costs" hidden>
   <p class="hint">اكتب تكلفة الوحدة لكل صنف واضغط Enter علشان تنزل للي بعده. التغييرات بتتعلّم بالأصفر، ومحدش منها بيتحفظ غير لما تدوس «حفظ الكل».</p>
   <div class="bar">
@@ -1306,9 +1306,11 @@ async function heldSheet(id){const w=whs.find(x=>x.id===id);if(!w)return;if(!dl)
   try{await dl.save({filename:'amana-'+today()+'.html',data:html})}catch(err){if(err&&err.code!=='declined')toast('تعذّر التنزيل')}}
 $('#whForm').addEventListener('submit',once(async e=>{const f=e.target;if(await sent('wh:new',toast,()=>f.reset(),sigOf(f),f.elements.name.value))return;const n=f.elements.name.value.trim();if(!n)return;if(whs.some(w=>xNorm(w.name)===xNorm(n))){toast('فيه مخزن بنفس الاسم');return}try{if(await whBack(n)){f.reset();return}await act('wh:new','wh.add',{name:n,org});f.reset();toast('تمت إضافة المخزن')}catch(err){toast(errTxt(err))}}));
 
-/* ---------- «التحليل المالي» (Orkim): the reports are uploaded and shown here from the next step on ---------- */
-async function renderFin(){const B=$('#finB');let r=null,m='';try{r=await fetch('/api/finance/state');m=r.ok?'':(await r.json()).message}catch{r=null}
-  B.innerHTML=r?.ok?'<b>لسه مفيش تقارير مرفوعة</b><br>هنا هتلاقي مبيعات أوركيم، والتحصيل، والمديونية، والأرباح. رفع التقارير جاي في الخطوة اللي بعد دي.':esc(m||'مفيش اتصال بالسيرفر. اتأكد من النت وجرّب تاني.')}
+/* ---------- «التحليل المالي» (Orkim): its screens are in /fin.js, brought the first time it is opened ---------- */
+let finJs=null;
+async function renderFin(){const B=$('#finB');try{await(finJs??=new Promise((ok,no)=>{const s=document.createElement('script');s.src='/fin.js';s.onload=ok;s.onerror=()=>{finJs=null;s.remove();no()};document.head.append(s)}))}
+  catch{B.innerHTML='<div class="empty">مفيش اتصال بالسيرفر. اتأكد من النت وجرّب تاني.</div>';return}
+  Fin.show(B,{toast,ask})}
 
 /* ---------- org ---------- */
 function applyOrg(){whs=allWhs.filter(w=>orgOf(w)===org&&!w.archived);items=allItems.filter(i=>orgOf(i)===org&&!i.archived);
