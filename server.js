@@ -315,7 +315,7 @@ app.post('/api/gw', needUser, express.json({ limit: '10kb' }), wrap(async (req, 
 // «التحليل المالي»: every address of it passes here first.
 app.use('/api/finance', needUser, (req, res, next) => {
   if (mayFinance(req.user)) return next();
-  next(new HttpError(403, 'permission_denied', req.user.previewing ? 'التحليل المالي مقفول في وضع المعاينة. ارجع لحسابك.' : req.user.role === 'admin' ? notYours(req.user) : 'التحليل المالي للمدير العام بس.'));
+  next(new HttpError(403, 'permission_denied', req.user.previewing ? 'التحليل المالي مقفول في وضع المعاينة. ارجع لحسابك.' : 'التحليل المالي لصاحب البرنامج بس دلوقتي.'));
 });
 app.get('/api/finance/state', (req, res) => res.set('Cache-Control', 'no-store').json({ reports: 0 }));
 
