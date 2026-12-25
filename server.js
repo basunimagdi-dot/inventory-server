@@ -11,6 +11,7 @@ import { migrateFin, upload as finUpload, uploadPhotos as finPhotos, review as f
 import { photosOf } from './lib/fin/photo.js';
 import { state as finState, view as finView, lines as finLines, wording as finWording, isDay } from './lib/fin/calc.js';
 import { grow as finGrow, profit as finProfit } from './lib/fin/more.js';
+import { dash as finDash } from './lib/fin/dash.js';
 import { COLLECTIONS, ROLES, ROLE_NAMES, PREVIEW_REFUSAL, HIDDEN_FIELDS, canRead, canReadCollection, writeRefusal, redact, protectHidden, ORGS, orgsOf, orgOf, keeperWarehouses, isOwner, notYours, roleName, mayFinance, mayUpload, mayReadPhotos } from './lib/rules.js';
 import {
   COOKIE, cookieOptions, createSession, endSession, userFromRequest, ensureFirstAdmin,
@@ -327,6 +328,7 @@ app.get('/api/finance/state', wrap(async (req, res) => noStore(res).json(await f
 app.get('/api/finance/view', wrap(async (req, res) => noStore(res).json(await finView(days2(req.query)))));
 app.get('/api/finance/grow', wrap(async (req, res) => noStore(res).json(await finGrow())));
 app.get('/api/finance/profit', wrap(async (req, res) => noStore(res).json(await finProfit(days2(req.query)))));
+app.get('/api/finance/dash', wrap(async (req, res) => { const q = req.query; days2(q); if (!q.from) throw new HttpError(400, 'invalid_argument', 'اختار فترة.'); if ((q.cf || q.ct) && !(isDay(q.cf) && isDay(q.ct) && q.cf <= q.ct)) throw new HttpError(400, 'invalid_argument', 'فترة المقارنة مش صالحة.'); if (q.from > q.to || q.from < '2000-01-01' || Date.parse(q.to) - Date.parse(q.from) > 4000 * 864e5) throw new HttpError(400, 'invalid_argument', 'الفترة لازم تبدأ قبل ما تخلص، وتكون 10 سنين بالكتير.'); noStore(res).json(await finDash(q)); }));
 app.get('/api/finance/lines', wrap(async (req, res) => noStore(res).json(await finLines(days2(req.query)))));
 app.post('/api/finance/upload', express.raw({ type: () => true, limit: '20mb' }), wrap(async (req, res) => res.json(await finUpload(req.user, req.body, req.query.name))));
 // photos, one after the other in the body; sizes: how many bytes each one is
