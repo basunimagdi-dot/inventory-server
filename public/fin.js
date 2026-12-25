@@ -44,7 +44,7 @@
 .fdlg{width:min(720px,calc(100vw - 20px));max-height:88dvh;border:0;border-radius:16px;padding:0;background:var(--card);color:var(--txt)}.fdlg::backdrop{background:#0008}.fdlg .in{display:block;padding:0 16px 18px}
 .fdlg header{position:sticky;top:0;background:var(--card);display:flex;justify-content:space-between;align-items:start;gap:10px;padding:14px 16px 10px;border-bottom:1px solid var(--line);z-index:1;margin-bottom:10px}
 .fdoc{border:1px solid var(--line);border-radius:10px;margin-bottom:8px}.fdoc summary{display:flex;justify-content:space-between;gap:10px;padding:10px 12px;cursor:pointer;list-style:none;align-items:start}.fdoc summary::-webkit-details-marker{display:none}.fdoc summary small{display:block;color:var(--mut);font-size:13px}.fdoc summary b{color:var(--ink)}.fdoc .ftb{margin:0 12px 8px;width:calc(100% - 24px)}.fdoc tr.off td{opacity:.55}
-.dec{border-top:1px solid var(--line);padding:12px 0}.dec:first-of-type{border-top:0}.dec h3{display:flex;gap:8px;align-items:baseline}.dec h3 i{font-style:normal;color:var(--mut)}.dec p{margin:2px 0 0}
+.dec{border-top:1px solid var(--line);padding:12px 0}.dec:first-of-type{border-top:0}.dec h3{display:flex;gap:8px;align-items:baseline}.dec h3 i{font-style:normal;color:var(--mut)}.dec p{margin:2px 0 0}.dec summary{cursor:pointer;color:var(--mut);font-size:14px;padding:6px 0}.dec details p{color:var(--mut)}
 .fdv{--L:120px;display:grid;grid-template-columns:var(--L) calc(74px + (100% - var(--L) - 156px)*var(--r)) 1fr;align-items:center;padding:4px 0;font-size:14px}.fdv>div{display:flex;align-items:center;gap:6px;min-height:22px;font-size:13px}.fdv .dn{justify-content:flex-end}.fdv .up2{border-inline-start:1px solid var(--mut)}
 .fdv i{height:14px;flex:none;min-width:2px}.fdv .up2 i{background:var(--s1);border-radius:4px 0 0 4px}.fdv .dn i{background:var(--neg);border-radius:0 4px 4px 0}.fin{--neg:light-dark(#c9354a,#e4606f)}
 .fseg{display:inline-flex;flex-wrap:wrap;gap:4px;background:var(--soft);border-radius:10px;padding:3px}.fseg button{border:0;background:none;color:var(--mut);min-height:38px;padding:4px 14px;border-radius:8px;font-weight:600}.fseg button[aria-pressed=true]{background:var(--card);color:var(--ink);box-shadow:var(--sh)}
@@ -98,8 +98,15 @@
       const [x, v, r] = await Promise.all([again && s.reports ? call(again).catch(() => null) : null, s.reports ? call('/api/finance/view' + (p ? `?from=${p.from}&to=${p.to}` : '')) : null, drafts.length ? call('/api/finance/review?ids=' + drafts.join(',')) : []]);
       if (t !== turn) return; // a newer reading is on its way
       S = s; V = v?.empty ? null : v; R = r; G = on === 'grow' ? x : null; Q = on === 'prof' ? x : null; // the open screen is replaced in one go, so it doesn't jump
-      if (!V && !['up', 'grow', 'prof'].includes(tab)) tab = 'up'; if (!S.reports) tab = 'up'; draw();
+      if (!V && !['up', 'grow', 'prof'].includes(tab)) tab = 'up'; if (!S.reports) tab = 'up'; draw(); wording();
     } catch (e) { if (t === turn && !S) root.innerHTML = `<div class="empty">${esc(why(e))}<br><button data-re style="margin-top:10px">جرّب تاني</button></div>`; else if (t === turn) api.toast(why(e)); }
+  }
+  let asking = false;
+  async function wording() {
+    if (asking || !V?.decisions?.words.due) return; asking = true; const t = turn; let v = null;
+    try { v = await call('/api/finance/words', { from: V.period.from, to: V.period.to }); } catch { /* the fixed sentences are there */ }
+    asking = false; if (t !== turn) return wording();
+    if (v && !v.empty) V = v; else V.decisions.words.due = 0; if (tab === 'week') draw();
   }
   const head = (h, sub, pick = true) => `<div class="fhead"><div><h2>${h}</h2><p class="fsub">${sub}</p></div>${pick && V && S.periods.length > 1 ? `<label><span class="fsub">الفترة</span> <select data-period>${S.periods.map((p) => `<option value="${p.from}|${p.to}"${p.from === V.period.from && p.to === V.period.to ? ' selected' : ''}>${span(p)}</option>`).join('')}</select></label>` : ''}</div>`;
   function draw() {
@@ -147,9 +154,9 @@
   const ACT = { done: 'نفذته', later: 'أجلته', no: 'مش مناسب' }, unit = (v, u) => (v == null ? '—' : u === 'pct' ? rate(v) : N0(v));
   function decisions() {
     const d = V.decisions; if (!d || (!d.list.length && !d.then.length)) return '';
-    return `<div class="fcard"><h3>قرارات الأسبوع</h3><p class="fsub">3 بالكتير، الأكبر أثر الأول، وكل قرار معاه الرقم اللي اتبنى عليه</p>${d.list.map((x, i) => `<div class="dec"><h3><i>${i + 1}</i><span>${esc(x.title)}</span></h3><p>${esc(x.text)}</p><div class="fbtns">${Object.entries(ACT).map(([k, n]) => `<button data-act="${k}" data-id="${esc(x.id)}" aria-pressed="${x.status === k}">${n}</button>`).join('')}${x.go ? `<button data-go="${x.go[0]}" data-id="${esc(x.go[1])}" data-title="${esc(x.go[2])}">التفاصيل</button>` : ''}</div></div>`).join('')}` +
+    return `<div class="fcard"><h3>قرارات الأسبوع</h3><p class="fsub">3 بالكتير، الأكبر أثر الأول، وكل قرار معاه الرقم اللي اتبنى عليه</p>${d.list.map((x, i) => `<div class="dec"><h3><i>${i + 1}</i><span>${esc(x.title)}</span></h3>${x.said ? `<p>${esc(x.said)}</p><details><summary>صياغة Claude. شوف جملة البرنامج</summary><p>${esc(x.text)}</p></details>` : `<p>${esc(x.text)}</p>`}<div class="fbtns">${Object.entries(ACT).map(([k, n]) => `<button data-act="${k}" data-id="${esc(x.id)}" aria-pressed="${x.status === k}">${n}</button>`).join('')}${x.go ? `<button data-go="${x.go[0]}" data-id="${esc(x.go[1])}" data-title="${esc(x.go[2])}">التفاصيل</button>` : ''}</div></div>`).join('')}` +
       (d.then.length ? `<hr class="fhr"><h3>اللي قررناه قبل كده</h3>${d.then.map((x) => `<p>${esc(x.title)} <span class="ftag">${ACT[x.status]}</span><br>${x.now == null ? `<small class="fsub">كان ${unit(x.was, x.unit)}، ومفيش رقم جديد ليه الفترة دي.</small>` : `كان ${unit(x.was, x.unit)}، وبقى ${unit(x.now, x.unit)} <span class="${x.move > 0 ? 'up' : x.move < 0 ? 'fdn' : ''}">${x.move > 0 ? '✓ اتحسن' : x.move < 0 ? '✗ زاد سوء' : 'زي ما هو'}</span>`}</p>`).join('')}` : '') +
-      `<div class="fbtns"><button data-limits>حدود القرارات</button></div></div>`;
+      `${d.words.due ? '<p class="fsub" role="status">Claude بيكتب صياغة القرارات…</p>' : d.words.why ? `<p class="fsub">${esc(d.words.why)} القرارات ظاهرة بجملة البرنامج.</p>` : ''}<div class="fbtns"><button data-limits>حدود القرارات</button></div></div>`;
   }
   // what he owed + bought - paid = what he owes: where it doesn't, a paper is missing from the reports
   function check() {
@@ -296,20 +303,25 @@
   const gainBox = (k) => (!k || k.gain == null ? (k ? '<div class="fcard"><h3>مكسبنا</h3><p style="margin:0"><span class="ftag am">تكلفة ناقصة</span> أصنافه مالهاش تكلفة في التقرير، فالمكسب مش معروف.</p></div>' : '') : `<div class="fcard"><h3>مكسبنا منه</h3><p class="fsub">${Q.src === 'year' ? span(Q.year) : span(V.period)}، بتكلفة ${era(Q.cost.from, Q.cost.to)}، قبل العمالة والتشغيل</p>${table(['', ''], [row(['المبيعات بعد الخصم', N0(k.net)]), row(['التكلفة', N0(k.cost)]), row(['المكسب', `<b>${N0(k.gain)}</b>`]), row(['مكسب على التكلفة', rate(k.rate)]), ...(k.off > 0 ? [row(['أقصى خصم قبل ما نوصل للتكلفة', pct(k.off)])] : []), ...(k.cut ? [row(['خصومات أخدها', N0(-k.cut)])] : [])], '', false)}${k.none ? `<p class="fsub" style="margin:6px 0 0">وفيه أصناف بـ${N0(k.none)} من غير تكلفة، مش داخلة في الحساب.</p>` : ''}</div>`);
   const itemBox = (i) => (!i ? '' : i.unit == null ? '<div class="fcard"><p style="margin:0"><span class="ftag am">تكلفة ناقصة</span> الصنف ده مالوش تكلفة في التقرير، فمكسبه مش معروف.</p></div>' : `<div class="fcard"><h3>مكسب العبوة الواحدة</h3><p class="fsub">متوسط ${era(Q.cost.from, Q.cost.to)}، قبل الخصم وقبل العمالة والتشغيل</p>${table(['', ''], [row(['سعر البيع', N(i.price)]), row([`التكلفة${i.was ? `<small>كانت ${N(i.was)} في التقرير اللي قبله</small>` : ''}`, N(i.unit)]), row(['المكسب', N(i.price - i.unit)]), row(['مكسب على التكلفة', rate(i.rate)]), ...(i.off > 0 ? [row(['أقصى خصم قبل ما نوصل للتكلفة', pct(i.off)])] : []), row(['اتباع في الفترة', `${N0(i.sales)}<small>${N(i.qty)} عبوة</small>`])], '', false)}${i.off > 0 ? `<hr class="fhr"><h3>حاسبة السعر</h3><p><label>لو رفعنا السعر <input type="text" data-num autocomplete="off" inputmode="decimal" min="0" value="5" data-calc="${i.off}"> %</label></p><p data-calcout style="margin:0">${calc(5, i.off)}</p>` : ''}</div>`);
   const calc = (s, off) => (s > 0 ? `نقدر نخسر لحد ${pct(s / 100 / (off + s / 100))} من الكمية ونفضل على نفس المكسب.` : 'اكتب نسبة الزيادة.');
+  const aiBox = () => {
+    const w = V?.decisions?.words; if (!w) return '';
+    return `<hr class="fhr"><h3>صياغة Claude <span class="ftag${w.on && w.ready ? '' : ' am'}">${w.on && w.ready ? 'شغّالة' : 'مقفولة'}</span></h3><p style="margin:0">بيكتب كل قرار بكلام أوضح ومعاه أول خطوة تعملها. القرارات والأرقام بيحسبها البرنامج، ولو Claude كتب رقم مش عندنا، كلامه مايظهرش.</p><p class="fsub" style="margin:6px 0 0">بيتبعتله نص قرارات الأسبوع بس، وكل اسم متبدّل بكود. الاستخدام مدفوع من حساب API، ومش داخل في اشتراك Claude.</p>${w.sent.length ? `<details><summary>${w.on ? 'اللي بيتبعت' : 'اللي هيتبعت لو شغّلتها'}</summary>${w.sent.map((x) => `<p>${esc(x.title)}<br><span class="fsub">${esc(x.text)}</span></p>`).join('')}</details>` : ''}${w.ready || w.on ? `<div class="fbtns"><button data-ai="${w.on ? '' : '1'}">${w.on ? 'اقفل الصياغة' : 'شغّل الصياغة'}</button></div>` : '<p style="margin:8px 0 0">علشان تشتغل، لازم مفتاح API على السيرفر.</p>'}`;
+  };
   async function limitsBox() {
     if (!dlg) box(); const t = ++dt; dlg.innerHTML = '<header><div><h3>حدود القرارات</h3></div><button data-x>إغلاق</button></header><div class="in"><p role="status">بيحمّل…</p></div>'; if (!dlg.open) dlg.showModal();
     try {
       const l = (await call('/api/finance/profit')).limits; if (t !== dt) return;
       const F_ = [['collect', 'مندوب بيحصّل أقل من', '% من مبيعاته'], ['silent', 'رصيد عميل بيزيد من غير دفعات من', 'يوم'], ['spread', 'فرق سعر نفس الصنف أكتر من', '%'], ['cost', 'تكلفة صنف زادت أكتر من', '%'], ['weak', 'صنف كبير مكسبه على التكلفة أقل من', '%'], ['drop', 'المكسب على التكلفة نزل أكتر من', 'نقطة'], ['grow', 'مصروف زاد أسرع من المبيعات بـ', 'مرة'], ['prepaid', 'دفعة مقدمة من غير تسليم من', 'يوم'], ['commission', 'عمولة مندوب أكتر من الباقيين بـ', 'مرة']];
-      dlg.innerHTML = `<header><div><h3>حدود القرارات</h3><p class="fsub" style="margin:0">القرار بيظهر لما الرقم يعدّي الحد</p></div><button data-x>إغلاق</button></header><div class="in"><form data-limitform>${F_.map(([k, a, b]) => `<p><label>${a} <input type="text" data-num autocomplete="off" inputmode="decimal" min="0" name="${k}" value="${l[k]}" required> ${b}</label></p>`).join('')}<button class="fbig">احفظ</button></form></div>`;
+      dlg.innerHTML = `<header><div><h3>حدود القرارات</h3><p class="fsub" style="margin:0">القرار بيظهر لما الرقم يعدّي الحد</p></div><button data-x>إغلاق</button></header><div class="in"><form data-limitform>${F_.map(([k, a, b]) => `<p><label>${a} <input type="text" data-num autocomplete="off" inputmode="decimal" min="0" name="${k}" value="${l[k]}" required> ${b}</label></p>`).join('')}<button class="fbig">احفظ</button></form>${aiBox()}</div>`;
     } catch (e) { if (t === dt) dlg.innerHTML = `<header><h3>حدود القرارات</h3><button data-x>إغلاق</button></header><div class="in"><p>${esc(why(e))}</p></div>`; }
   }
   function box() {
     dlg = document.createElement('dialog'); dlg.className = 'fdlg fin'; document.body.append(dlg);
     dlg.addEventListener('click', async (e) => {
       if (e.target === dlg || e.target.closest('[data-x]')) return dlg.close();
-      const b = e.target.closest('[data-kind],[data-inv],[data-go]'); if (!b || busy) return; const d = b.dataset, again = dlg.dataset.at && JSON.parse(dlg.dataset.at);
+      const b = e.target.closest('[data-kind],[data-inv],[data-go],[data-ai]'); if (!b || busy) return; const d = b.dataset, again = dlg.dataset.at && JSON.parse(dlg.dataset.at);
       if (d.go) return behind(d.go, d.id, d.title);
+      if ('ai' in d) { dlg.close(); return doing(() => act('ai', { on: !!d.ai }), d.ai ? 'اتشغّلت.' : 'اتقفلت.'); }
       e.preventDefault(); await doing(() => (d.kind ? act('kind', { id: d.id, kind: d.kind }) : act('invoice', { key: d.inv, as: d.as || null })), 'اتحفظ.'); if (dlg.open && again) behind(...again);
     });
     dlg.addEventListener('input', (e) => { if (e.target.matches('[data-calc]')) $('[data-calcout]', dlg).innerHTML = calc(api.num(e.target.value), Number(e.target.dataset.calc)); });

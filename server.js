@@ -8,7 +8,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { pool, migrate } from './lib/db.js';
 import { migrateFin, upload as finUpload, review as finReview, finOp } from './lib/fin/store.js';
-import { state as finState, view as finView, lines as finLines, isDay } from './lib/fin/calc.js';
+import { state as finState, view as finView, lines as finLines, wording as finWording, isDay } from './lib/fin/calc.js';
 import { grow as finGrow, profit as finProfit } from './lib/fin/more.js';
 import { COLLECTIONS, ROLES, ROLE_NAMES, PREVIEW_REFUSAL, HIDDEN_FIELDS, canRead, canReadCollection, writeRefusal, redact, protectHidden, ORGS, orgsOf, orgOf, keeperWarehouses, isOwner, notYours, roleName, mayFinance, mayUpload, mayReadPhotos } from './lib/rules.js';
 import {
@@ -334,6 +334,7 @@ app.get('/api/finance/file/:id', wrap(async (req, res) => {
   if (!f) throw new HttpError(404, 'not_found', 'الملف مش موجود.');
   noStore(res).set({ 'Content-Type': f.bytes.subarray(0, 2).toString() === 'PK' ? 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' : 'application/pdf', 'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'", 'Content-Disposition': `inline; filename*=UTF-8''${encodeURIComponent(f.name)}` }).send(f.bytes);
 }));
+app.post('/api/finance/words', express.json({ limit: '1kb' }), wrap(async (req, res) => noStore(res).json(await finWording(req.user, days2(req.body || {})))));
 app.post('/api/finance/op', express.json({ limit: '50kb' }), wrap(async (req, res) => res.json(await finOp(req.user, req.body || {}))));
 
 // The app's actions: checked, calculated and saved here in one step (lib/ops.js).
