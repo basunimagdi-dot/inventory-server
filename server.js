@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { pool, migrate } from './lib/db.js';
 import { migrateFin, upload as finUpload, review as finReview, finOp } from './lib/fin/store.js';
 import { state as finState, view as finView, lines as finLines, isDay } from './lib/fin/calc.js';
+import { grow as finGrow, profit as finProfit } from './lib/fin/more.js';
 import { COLLECTIONS, ROLES, ROLE_NAMES, PREVIEW_REFUSAL, HIDDEN_FIELDS, canRead, canReadCollection, writeRefusal, redact, protectHidden, ORGS, orgsOf, orgOf, keeperWarehouses, isOwner, notYours, roleName, mayFinance, mayUpload, mayReadPhotos } from './lib/rules.js';
 import {
   COOKIE, cookieOptions, createSession, endSession, userFromRequest, ensureFirstAdmin,
@@ -323,13 +324,15 @@ app.use('/api/finance', needUser, (req, res, next) => {
 const noStore = (res) => res.set('Cache-Control', 'no-store'), days2 = (q) => { if ((q.from || q.to) && !(isDay(q.from) && isDay(q.to))) throw new HttpError(400, 'invalid_argument', 'فترة مش صالحة.'); return q; };
 app.get('/api/finance/state', wrap(async (req, res) => noStore(res).json(await finState())));
 app.get('/api/finance/view', wrap(async (req, res) => noStore(res).json(await finView(days2(req.query)))));
+app.get('/api/finance/grow', wrap(async (req, res) => noStore(res).json(await finGrow())));
+app.get('/api/finance/profit', wrap(async (req, res) => noStore(res).json(await finProfit(days2(req.query)))));
 app.get('/api/finance/lines', wrap(async (req, res) => noStore(res).json(await finLines(days2(req.query)))));
 app.post('/api/finance/upload', express.raw({ type: () => true, limit: '20mb' }), wrap(async (req, res) => res.json(await finUpload(req.user, req.body, req.query.name))));
 app.get('/api/finance/review', wrap(async (req, res) => { const ids = String(req.query.ids || '').split(',').filter((x) => /^[a-z0-9]{10,40}$/.test(x)).slice(0, 40); noStore(res).json(ids.length ? await finReview(pool, ids) : []); }));
 app.get('/api/finance/file/:id', wrap(async (req, res) => {
   const f = (await pool.query('SELECT f.name, f.bytes FROM fin_batches b JOIN fin_files f ON f.id = b.file_id WHERE b.id = $1', [req.params.id])).rows[0];
   if (!f) throw new HttpError(404, 'not_found', 'الملف مش موجود.');
-  noStore(res).set({ 'Content-Type': 'application/pdf', 'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'", 'Content-Disposition': `inline; filename*=UTF-8''${encodeURIComponent(f.name)}` }).send(f.bytes);
+  noStore(res).set({ 'Content-Type': f.bytes.subarray(0, 2).toString() === 'PK' ? 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' : 'application/pdf', 'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'", 'Content-Disposition': `inline; filename*=UTF-8''${encodeURIComponent(f.name)}` }).send(f.bytes);
 }));
 app.post('/api/finance/op', express.json({ limit: '50kb' }), wrap(async (req, res) => res.json(await finOp(req.user, req.body || {}))));
 
