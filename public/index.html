@@ -424,6 +424,7 @@ body.athome .cp{display:none}
 <section id="v-finance" hidden><div id="finB"><div class="empty" role="status">بيحمّل…</div></div></section>
 <section id="v-costs" hidden>
   <p class="hint">اكتب تكلفة الوحدة لكل صنف واضغط Enter علشان تنزل للي بعده. التغييرات بتتعلّم بالأصفر، ومحدش منها بيتحفظ غير لما تدوس «حفظ الكل».</p>
+  <p class="hint" id="cFin" hidden>المنتج التام المربوط بـ«التكاليف» في التحليل المالي تكلفته واحدة: اللي تغيّره هنا بيتغير هناك من النهارده. <a href="#finance">افتح التحليل المالي</a></p>
   <div class="bar">
     <input id="cQ" class="grow" type="search" placeholder="دوّر بالاسم أو الكود" aria-label="بحث">
     <select id="cCat" aria-label="التصنيف"></select>
@@ -818,7 +819,7 @@ const cOrig=i=>num(i.cost);
 function costRows(){const q=xNorm($('#cQ').value),c=$('#cCat').value,no=$('#cNo').checked,st=$('#cStock').checked;
   return items.filter(i=>(!c||i.type===c)&&(!no||!cOrig(i)||i.id in costEd)&&(!st||total(i)>1e-9||i.id in costEd)&&qHit(i,q))
    .sort((a,b)=>String(a.type).localeCompare(String(b.type))||String(a.name).localeCompare(String(b.name),'ar')||String(a.size||'').localeCompare(String(b.size||''),'ar',{numeric:true}))}
-function renderCosts(fresh){if(!db)return;keepSel($('#cCat'),'<option value="">كل التصنيفات</option>'+catList().map(([k,v])=>`<option value="${esc(k)}">${esc(v)}</option>`).join(''));
+function renderCosts(fresh){if(!db)return;$('#cFin').hidden=!(FIN&&org==='orki');keepSel($('#cCat'),'<option value="">كل التصنيفات</option>'+catList().map(([k,v])=>`<option value="${esc(k)}">${esc(v)}</option>`).join(''));
   const ae=document.activeElement,fid=ae&&ae.dataset&&ae.dataset.cid,sel=fid?[ae.selectionStart,ae.selectionEnd]:null;
   const rows=costRows(),L=$('#cList');
   if(!rows.length){L.innerHTML='<div class="empty">مفيش أصناف مطابقة.</div>';costSum();return}

@@ -12,6 +12,7 @@ import { photosOf } from './lib/fin/photo.js';
 import { state as finState, view as finView, lines as finLines, wording as finWording, isDay } from './lib/fin/calc.js';
 import { grow as finGrow, profit as finProfit } from './lib/fin/more.js';
 import { dash as finDash } from './lib/fin/dash.js';
+import { costs as finCosts, costHistory, costsBook } from './lib/fin/costs.js';
 import { COLLECTIONS, ROLES, ROLE_NAMES, PREVIEW_REFUSAL, HIDDEN_FIELDS, canRead, canReadCollection, writeRefusal, redact, protectHidden, ORGS, orgsOf, orgOf, keeperWarehouses, isOwner, notYours, roleName, mayFinance, mayUpload, mayReadPhotos } from './lib/rules.js';
 import {
   COOKIE, cookieOptions, createSession, endSession, userFromRequest, ensureFirstAdmin,
@@ -329,6 +330,9 @@ app.get('/api/finance/view', wrap(async (req, res) => noStore(res).json(await fi
 app.get('/api/finance/grow', wrap(async (req, res) => noStore(res).json(await finGrow())));
 app.get('/api/finance/profit', wrap(async (req, res) => noStore(res).json(await finProfit(days2(req.query)))));
 app.get('/api/finance/dash', wrap(async (req, res) => { const q = req.query; days2(q); if (!q.from) throw new HttpError(400, 'invalid_argument', 'اختار فترة.'); if ((q.cf || q.ct) && !(isDay(q.cf) && isDay(q.ct) && q.cf <= q.ct)) throw new HttpError(400, 'invalid_argument', 'فترة المقارنة مش صالحة.'); if (q.from > q.to || q.from < '2000-01-01' || Date.parse(q.to) - Date.parse(q.from) > 4000 * 864e5) throw new HttpError(400, 'invalid_argument', 'الفترة لازم تبدأ قبل ما تخلص، وتكون 10 سنين بالكتير.'); noStore(res).json(await finDash(q)); }));
+app.get('/api/finance/costs', wrap(async (req, res) => noStore(res).json(await finCosts())));
+app.get('/api/finance/costs/history', wrap(async (req, res) => noStore(res).json(await costHistory(req.query.id))));
+app.get('/api/finance/costs.xlsx', wrap(async (req, res) => noStore(res).set({ 'Content-Type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'Content-Disposition': `attachment; filename*=UTF-8''${encodeURIComponent('تكاليف المنتجات.xlsx')}` }).send(await costsBook())));
 app.get('/api/finance/lines', wrap(async (req, res) => noStore(res).json(await finLines(days2(req.query)))));
 app.post('/api/finance/upload', express.raw({ type: () => true, limit: '20mb' }), wrap(async (req, res) => res.json(await finUpload(req.user, req.body, req.query.name))));
 // photos, one after the other in the body; sizes: how many bytes each one is
@@ -344,7 +348,7 @@ app.get('/api/finance/file/:id', wrap(async (req, res) => {
   noStore(res).set({ 'Content-Type': f.bytes.subarray(0, 2).toString() === 'PK' ? 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' : 'application/pdf', 'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'", 'Content-Disposition': `inline; filename*=UTF-8''${encodeURIComponent(f.name)}` }).send(f.bytes);
 }));
 app.post('/api/finance/words', express.json({ limit: '1kb' }), wrap(async (req, res) => noStore(res).json(await finWording(req.user, days2(req.body || {})))));
-app.post('/api/finance/op', express.json({ limit: '200kb' }), wrap(async (req, res) => res.json(await finOp(req.user, req.body || {}))));
+app.post('/api/finance/op', express.json({ limit: '200kb' }), wrap(async (req, res) => res.json(await finOp(req.user, req.body || {}, (touched) => { for (const k of touched) broadcast(k, ['orki']); }))));
 
 // The app's actions: checked, calculated and saved here in one step (lib/ops.js).
 app.post('/api/op', needUser, express.json({ limit: '5mb' }), wrap(async (req, res) => {
